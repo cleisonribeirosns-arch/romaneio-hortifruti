@@ -495,6 +495,25 @@ st.markdown("""
     opacity: 1 !important;
   }
   .stApp [data-baseweb="select"] svg { fill: #ffffff !important; }
+  /* Alertas de login e validação: texto sempre legível no celular */
+  .stApp [data-testid="stAlert"],
+  .stApp [data-testid="stAlert"] > div,
+  .stApp [data-testid="stAlert"] [data-testid="stAlertContent"],
+  .stApp [data-testid="stAlert"] [data-testid="stMarkdownContainer"] {
+    background-color: #432126 !important;
+    color: #ffffff !important;
+    border-color: #a34d5a !important;
+  }
+  .stApp [data-testid="stAlert"] p,
+  .stApp [data-testid="stAlert"] span,
+  .stApp [data-testid="stAlert"] div,
+  .stApp [data-testid="stAlert"] li,
+  .stApp [data-testid="stAlert"] strong {
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+    opacity: 1 !important;
+  }
+  .stApp [data-testid="stAlert"] svg { fill: #ffffff !important; color: #ffffff !important; }
 }
 </style>
 """, unsafe_allow_html=True)
