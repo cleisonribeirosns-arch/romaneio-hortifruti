@@ -28,7 +28,7 @@ try:
     if hasattr(st, "components") and hasattr(st.components, "v2"):
         _CAMERA_BARCODE_COMPONENT = st.components.v2.component(
             name="horticontrol_camera_barcode_scanner",
-            html="""<div class="barcode-scanner"><video playsinline muted></video><div class="scanner-actions"><button class="start-scan" type="button">📷 Abrir câmera e escanear</button><button class="stop-scan" type="button" hidden>Parar</button></div><div class="scanner-status">Aponte a câmera para o código de barras.</div></div>""",
+            html="""<div class="barcode-scanner"><video autoplay playsinline muted></video><div class="scanner-actions"><button class="start-scan" type="button">📷 Abrir câmera e escanear</button><button class="stop-scan" type="button" hidden>Parar</button></div><div class="scanner-status">Aponte a câmera para o código de barras.</div></div>""",
             css="""
 .barcode-scanner{font-family:var(--st-font);color:var(--st-text-color)}
 .barcode-scanner video{display:none;width:100%;max-height:260px;object-fit:cover;border-radius:8px;background:#111}
@@ -48,21 +48,27 @@ const video=root.querySelector('video');
 const start=root.querySelector('.start-scan');
 const stop=root.querySelector('.stop-scan');
 const status=root.querySelector('.scanner-status');
-let controls=null, active=false, completed=false;
-function stopReader(){active=false;if(controls){controls.stop();controls=null}root.classList.remove('active');start.hidden=false;start.disabled=false;stop.hidden=true;}
+let stream=null, controls=null, active=false, completed=false;
+const zxingReady=import('https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/+esm');
+function stopReader(){active=false;if(controls){controls.stop();controls=null}if(stream){stream.getTracks().forEach(track=>track.stop());stream=null}video.pause();video.srcObject=null;root.classList.remove('active');start.hidden=false;start.disabled=false;stop.hidden=true;}
 start.onclick=async()=>{
   start.disabled=true;
-  status.textContent='Carregando leitor de código de barras...';
+  status.textContent='Solicitando acesso à câmera...';
   try{
-    const ZX=await import('https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/+esm');
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('A WebView não disponibilizou acesso à câmera.');
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
+    video.muted=true;video.autoplay=true;video.playsInline=true;video.srcObject=stream;
+    await video.play();
+    if(!video.videoWidth)throw new Error('A câmera abriu, mas não iniciou o vídeo. Confira as permissões de vídeo do WebIntoApp.');
+    root.classList.add('active');start.hidden=true;stop.hidden=false;active=true;completed=false;
+    status.textContent='Carregando o leitor...';
+    const ZX=await zxingReady;
     const reader=new ZX.BrowserMultiFormatReader();
-    active=true;completed=false;root.classList.add('active');start.hidden=true;stop.hidden=false;
-    status.textContent='Abrindo câmera. Centralize o código de barras.';
-    controls=await reader.decodeFromConstraints({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false},video,(result,error,readerControls)=>{
-      if(result&&!completed){completed=true;const code=result.getText();status.textContent='Código lido: '+code;setTriggerValue('scanned',code);if(readerControls)readerControls.stop();controls=null;active=false;root.classList.remove('active');start.hidden=false;start.disabled=false;stop.hidden=true;}
+    controls=await reader.decodeFromVideoElement(video,(result,error,readerControls)=>{
+      if(result&&!completed){completed=true;const code=result.getText();status.textContent='Código lido: '+code;setTriggerValue('scanned',code);if(readerControls)readerControls.stop();stopReader();}
     });
     if(active)status.textContent='Aponte a câmera para o código de barras e aguarde a leitura.';
-  }catch(e){status.textContent='Não foi possível iniciar a leitura: '+(e&&e.message?e.message:String(e))+' Confira a permissão da câmera, a conexão com a internet e o acesso HTTPS.';stopReader();}
+  }catch(e){status.textContent='Falha na leitura: '+(e&&e.message?e.message:String(e));stopReader();}
 };
 stop.onclick=()=>{status.textContent='Leitura pausada.';stopReader();};
 return()=>{stopReader();};
