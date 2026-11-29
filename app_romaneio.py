@@ -4000,12 +4000,6 @@ else:
             _v=st.session_state.get(_kp); st.session_state[_kpc]=str(_v[0] or "") if _v else ""; st.session_state[_kpbar]=str(_v[1] or "") if _v else ""
         _troca_prod_col, _troca_scan_col = st.columns([5, 1], vertical_alignment="bottom")
         with _troca_prod_col:
-            _prod_sel=st.selectbox("Produto cadastrado (código / barras / descrição)", [None]+list(_prods_t),
-                format_func=lambda x: "Digite descrição, código interno ou código de barras..." if x is None else f"{x[2]} | Código: {x[0] or '—'} | Barras: {x[1] or '—'}",
-                key=_kp,on_change=_troca_prod_change)
-        with _troca_scan_col:
-        _troca_prod_col, _troca_scan_col = st.columns([5, 1], vertical_alignment="bottom")
-        with _troca_prod_col:
             with st.form(key=f"troca_prod_search_form_{sufixo_troca}"):
                 _q_prod_t = st.text_input("Buscar produto por código ou descrição", key=f"troca_prod_search_{sufixo_troca}", placeholder="Digite código exato ou parte da descrição...")
                 _q_prod_t_btn = st.form_submit_button("🔎 Pesquisar")
@@ -4314,10 +4308,6 @@ else:
             _prod_widget_key = f"prod_sel_{k_suffix}_{i_suffix}"
             _prod_col, _scan_col = st.columns([5, 1], vertical_alignment="bottom")
             with _prod_col:
-                prod_label_sel = st.selectbox("Produto / Código / Barras", options=[""] + prod_nomes_keys, index=0, placeholder="Digite código/nome ou bipe com o coletor...", key=_prod_widget_key)
-            with _scan_col:
-            _prod_col, _scan_col = st.columns([5, 1], vertical_alignment="bottom")
-            with _prod_col:
                 with st.form(key=f"rom_prod_search_form_{k_suffix}_{i_suffix}"):
                     _search_prod = st.text_input("Buscar produto por código ou descrição", key=f"rom_prod_search_{k_suffix}_{i_suffix}", placeholder="Digite código exato ou parte da descrição...")
                     _search_prod_btn = st.form_submit_button("🔎 Pesquisar")
@@ -4348,8 +4338,6 @@ else:
                 st.text_input("Código bipado", key=f"rom_scanner_input_{k_suffix}_{i_suffix}", placeholder="Bipe aqui", label_visibility="collapsed", on_change=_rom_scanner_enter)
                 _scan_value_rom = st.session_state.get(f"rom_scanner_input_{k_suffix}_{i_suffix}", "").strip()
                 if _scan_value_rom: st.caption("Código recebido; confira o resultado da pesquisa.")
-            prod_nome_real = prod_dict[prod_label_sel][0] if prod_label_sel and prod_label_sel != "" and prod_dict else ""
-            und_sel = prod_dict[prod_label_sel][1] if prod_label_sel and prod_label_sel != "" and prod_dict else "KG"
             prod_nome_real = prod_dict[prod_label_sel][0] if prod_label_sel and prod_label_sel != "" and prod_dict else ""
             und_sel = prod_dict[prod_label_sel][1] if prod_label_sel and prod_label_sel != "" and prod_dict else "KG"
         with col_p2:
