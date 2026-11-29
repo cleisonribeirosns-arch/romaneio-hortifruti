@@ -512,6 +512,14 @@ st.markdown("""
     color: #ffffff !important;
     -webkit-text-fill-color: #ffffff !important;
   }
+  /* Campo de data digitável da Troca: aplicar cor no input real */
+  input[aria-label="Data da Operação (DD/MM/AAAA)"],
+  input[placeholder="DD/MM/AAAA"],
+  .stApp input[aria-label*="Data da Operação"] {
+    background: #343a40 !important; background-color: #343a40 !important;
+    color: #ffffff !important; -webkit-text-fill-color: #ffffff !important;
+    border: 1px solid #687078 !important; opacity: 1 !important;
+  }
   /* Campo de data no iOS/Android: manter valor e calendário legíveis */
   .stApp [data-testid="stDateInput"],
   .stApp [data-testid="stDateInput"] > div,
@@ -792,6 +800,7 @@ def _garantir_schema_postgres(conn):
                 assinatura_fornecedor_b64 TEXT NOT NULL,
                 codigo_fornecedor VARCHAR(255),
                 status VARCHAR(50) DEFAULT 'Troca pendente',
+                foto_operacao_b64 TEXT,
                 criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
     """)
@@ -811,6 +820,7 @@ def _garantir_schema_postgres(conn):
         "ALTER TABLE baixas_avarias ADD COLUMN IF NOT EXISTS nf_baixa_b64 TEXT",
         "ALTER TABLE troca_avarias ADD COLUMN IF NOT EXISTS codigo_fornecedor VARCHAR(255)",
         "ALTER TABLE troca_avarias ADD COLUMN IF NOT EXISTS status VARCHAR(50) DEFAULT 'Troca pendente'",
+        "ALTER TABLE troca_avarias ADD COLUMN IF NOT EXISTS foto_operacao_b64 TEXT",
     ]:
         try:
             cursor.execute(alt_sql2)
@@ -2385,6 +2395,7 @@ def init_db():
                 assinatura_fornecedor_b64 TEXT NOT NULL,
                 codigo_fornecedor TEXT,
                 status TEXT DEFAULT 'Troca pendente',
+                foto_operacao_b64 TEXT,
                 criado_em TEXT DEFAULT CURRENT_TIMESTAMP
             )
             """)
@@ -2409,6 +2420,7 @@ def init_db():
             for _sql_troca_mig in [
                 "ALTER TABLE troca_avarias ADD COLUMN codigo_fornecedor TEXT",
                 "ALTER TABLE troca_avarias ADD COLUMN status TEXT DEFAULT 'Troca pendente'",
+                "ALTER TABLE troca_avarias ADD COLUMN foto_operacao_b64 TEXT",
                 "ALTER TABLE troca_avarias ADD COLUMN numero_romaneio TEXT"
             ]:
                 try:
@@ -3958,7 +3970,13 @@ else:
         if "troca_itens_digitais" not in st.session_state: st.session_state["troca_itens_digitais"] = []
         if "troca_form_suffix" not in st.session_state: st.session_state["troca_form_suffix"] = 0
         sufixo_troca = st.session_state["troca_form_suffix"]
-        data_troca = st.date_input("Data da Operação", value=datetime.now().date(), format="DD/MM/YYYY", key=f"troca_data_{sufixo_troca}")
+        _date_key_t = f"troca_data_text_{sufixo_troca}"
+        if _date_key_t not in st.session_state: st.session_state[_date_key_t] = datetime.now(ZoneInfo("America/Manaus")).strftime("%d/%m/%Y")
+        def _formatar_data_troca():
+            st.session_state[_date_key_t] = _aplicar_mascara_data_str(st.session_state.get(_date_key_t, ""))
+        st.text_input("Data da Operação (DD/MM/AAAA)", key=_date_key_t, max_chars=10, placeholder="DD/MM/AAAA", on_change=_formatar_data_troca)
+        try: data_troca = datetime.strptime(st.session_state[_date_key_t], "%d/%m/%Y").date()
+        except Exception: data_troca = None
         numero_troca = st.text_input("Número do Controle", value=f"AV-{datetime.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}", key=f"troca_num_{sufixo_troca}")
         setor_troca = st.text_input("Setor / Loja", value=str(loja_atual_usuario or ""), key=f"troca_setor_{sufixo_troca}")
 
@@ -3986,47 +4004,39 @@ else:
                 format_func=lambda x: "Digite descrição, código interno ou código de barras..." if x is None else f"{x[2]} | Código: {x[0] or '—'} | Barras: {x[1] or '—'}",
                 key=_kp,on_change=_troca_prod_change)
         with _troca_scan_col:
-            components.html("""
-            <div style="font-family:sans-serif;padding:0 0 4px;">
-              <button id="hc-troca-live" style="width:100%;min-height:42px;padding:7px 4px;border:1px solid #687078;border-radius:8px;background:#343a40;color:#fff;font-weight:600;font-size:13px;">📷 Scan</button>
-              <video id="hc-troca-video" playsinline muted style="display:none;width:100%;max-height:150px;object-fit:cover;border-radius:8px;margin-top:5px;"></video>
-              <div id="hc-troca-status" style="font-size:11px;line-height:1.2;color:#9ca3af;margin-top:3px;">Leitura automática</div>
-            </div>
-            <script>
-            (function(){
-              const btn=document.getElementById("hc-troca-live"),video=document.getElementById("hc-troca-video"),status=document.getElementById("hc-troca-status");
-              let stream=null,active=false,detector=null,raf=0,last="";
-              async function scan(){
-                if(!active)return;
-                try{
-                  if(video.readyState>=2){
-                    const codes=await detector.detect(video);
-                    if(codes.length&&codes[0].rawValue){
-                      const value=codes[0].rawValue;
-                      if(value!==last){
-                        last=value;const input=window.parent.document.querySelector('input[aria-label="Produto cadastrado (código / barras / descrição)"]');
-                        if(input){input.focus();const setter=Object.getOwnPropertyDescriptor(window.parent.HTMLInputElement.prototype,"value").set;setter.call(input,value);input.dispatchEvent(new window.parent.Event("input",{bubbles:true}));input.dispatchEvent(new window.parent.Event("change",{bubbles:true}));input.dispatchEvent(new window.parent.KeyboardEvent("keydown",{key:"Enter",code:"Enter",bubbles:true}));status.textContent="Código lido: "+value;}
-                      }
-                      stop();return;
-                    }
-                  }
-                }catch(e){}
-                raf=requestAnimationFrame(scan);
-              }
-              function stop(){active=false;if(raf)cancelAnimationFrame(raf);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;video.style.display="none";btn.textContent="📷 Scan";}
-              btn.addEventListener("click",async()=>{
-                if(active){stop();return;}
-                try{
-                  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error("camera unavailable");
-                  if(!("BarcodeDetector" in window)){status.textContent="Este navegador não oferece leitura automática. Atualize o Chrome.";return;}
-                  detector=new BarcodeDetector({formats:["ean_13","ean_8","upc_a","upc_e","code_128","code_39","itf"]});
-                  stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}}});
-                  video.srcObject=stream;video.style.display="block";await video.play();active=true;last="";btn.textContent="⏹ Parar";status.textContent="Aponte para o código; leitura automática.";scan();
-                }catch(e){status.textContent="Câmera bloqueada ou sem permissão. Autorize a câmera nas configurações do navegador.";stop();}
-              });
-            })();
-            </script>
-            """, height=205)
+        _troca_prod_col, _troca_scan_col = st.columns([5, 1], vertical_alignment="bottom")
+        with _troca_prod_col:
+            with st.form(key=f"troca_prod_search_form_{sufixo_troca}"):
+                _q_prod_t = st.text_input("Buscar produto por código ou descrição", key=f"troca_prod_search_{sufixo_troca}", placeholder="Digite código exato ou parte da descrição...")
+                _q_prod_t_btn = st.form_submit_button("🔎 Pesquisar")
+            if _q_prod_t_btn:
+                st.session_state[f"troca_prod_search_result_{sufixo_troca}"] = _q_prod_t.strip()
+            _query_t = str(st.session_state.get(f"troca_prod_search_result_{sufixo_troca}", "")).strip().lower()
+            _matches_t = []
+            if _query_t:
+                for _prod_t in _prods_t:
+                    _code_t = str(_prod_t[0] or "").strip().lower()
+                    _bar_t = str(_prod_t[1] or "").strip().lower()
+                    _desc_t = str(_prod_t[2] or "").strip().lower()
+                    if _query_t == _code_t or (_bar_t and _query_t == _bar_t) or _query_t in _desc_t:
+                        _matches_t.append(_prod_t)
+            if _matches_t:
+                _prod_sel=st.selectbox("Resultados encontrados", [None]+_matches_t,
+                    format_func=lambda x: "Selecione o produto..." if x is None else f"{x[2]} | Código: {x[0] or '—'} | Barras: {x[1] or '—'}",
+                    key=_kp,on_change=_troca_prod_change)
+            elif _query_t:
+                st.info("Nenhum produto encontrado. Código interno e código de barras são pesquisados por correspondência exata.")
+                _prod_sel=None
+            else:
+                st.caption("Digite a pesquisa e pressione Enter ou Pesquisar para listar os produtos.")
+                _prod_sel=None
+        with _troca_scan_col:
+            st.caption("Coletor")
+            st.text_input("Código bipado", key=f"troca_scanner_input_{sufixo_troca}", placeholder="Bipe aqui", label_visibility="collapsed")
+            _scan_value_t = st.session_state.get(f"troca_scanner_input_{sufixo_troca}", "").strip()
+            if _scan_value_t:
+                st.session_state[f"troca_prod_search_result_{sufixo_troca}"] = _scan_value_t
+                st.caption("Código recebido; pressione Pesquisar.")
         if _kpc not in st.session_state: st.session_state[_kpc]=str(_prod_sel[0] or "") if _prod_sel else ""
         if _kpbar not in st.session_state: st.session_state[_kpbar]=str(_prod_sel[1] or "") if _prod_sel else ""
         # Código interno e barras são preenchidos a partir do produto selecionado,
@@ -4044,6 +4054,11 @@ else:
             _ri=st.selectbox("Produto para remover",range(len(st.session_state["troca_itens_digitais"])),format_func=lambda i:f"{i+1}. {st.session_state['troca_itens_digitais'][i]['descricao']}",key=f"troca_rem_sel_{sufixo_troca}")
             if st.button("🗑️ Remover produto",key=f"troca_rem_{sufixo_troca}"): st.session_state["troca_itens_digitais"].pop(_ri); st.rerun()
         _obs_t=st.text_area("Observações",key=f"troca_obs_{sufixo_troca}")
+        st.markdown("### Foto da operação")
+        st.caption("Registre uma foto da avaria ou da operação realizada. No celular, o botão pode abrir a câmera.")
+        _foto_operacao_t = st.camera_input("📷 Fotografar operação", key=f"troca_foto_{sufixo_troca}")
+        if _foto_operacao_t:
+            st.image(_foto_operacao_t, caption="Foto da operação", use_container_width=True)
         st.markdown("### Assinaturas digitais")
         _as1,_as2=st.columns(2)
         with _as1:
@@ -4059,14 +4074,16 @@ else:
             if not numero_troca.strip(): st.error("Informe o número de controle.")
             elif not setor_troca.strip() or not _forn: st.error("Selecione o fornecedor cadastrado e informe o setor/loja.")
             elif not st.session_state["troca_itens_digitais"]: st.error("Adicione pelo menos um produto.")
+            elif not _foto_operacao_t: st.error("Registre uma foto da operação.")
             elif not _sig_r_b64 or not _sig_f_b64: st.error("As duas assinaturas são obrigatórias.")
             else:
-                _dados={"numero":numero_troca.strip(),"data":data_troca.strftime("%d/%m/%Y"),"setor":setor_troca.strip(),"fornecedor":_forn,"codigo_fornecedor":_cod_f,"observacoes":_obs_t}
+                _foto_operacao_b64 = base64.b64encode(_foto_operacao_t.getvalue()).decode("utf-8")
+                _dados={"numero":numero_troca.strip(),"data":data_troca.strftime("%d/%m/%Y"),"setor":setor_troca.strip(),"fornecedor":_forn,"codigo_fornecedor":_cod_f,"observacoes":_obs_t,"foto_operacao_b64":_foto_operacao_b64}
                 _conn_t=None
                 try:
                     _conn_t,_db_t=get_db_connection(); _cur_t=_conn_t.cursor()
-                    _sql_t="""INSERT INTO troca_avarias (numero_controle,data_operacao,setor_loja,fornecedor,codigo_fornecedor,conferente,observacoes,assinatura_responsavel_b64,assinatura_fornecedor_b64,status,numero_romaneio) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""" if _db_t=="postgres" else """INSERT INTO troca_avarias (numero_controle,data_operacao,setor_loja,fornecedor,codigo_fornecedor,conferente,observacoes,assinatura_responsavel_b64,assinatura_fornecedor_b64,status,numero_romaneio) VALUES (?,?,?,?,?,?,?,?,?,?,?)"""
-                    _vals=(_dados["numero"],_dados["data"],_dados["setor"],_forn,_cod_f,user_info["nome"],_obs_t,_sig_r_b64,_sig_f_b64,"Troca pendente","")
+                    _sql_t="""INSERT INTO troca_avarias (numero_controle,data_operacao,setor_loja,fornecedor,codigo_fornecedor,conferente,observacoes,assinatura_responsavel_b64,assinatura_fornecedor_b64,status,numero_romaneio,foto_operacao_b64) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""" if _db_t=="postgres" else """INSERT INTO troca_avarias (numero_controle,data_operacao,setor_loja,fornecedor,codigo_fornecedor,conferente,observacoes,assinatura_responsavel_b64,assinatura_fornecedor_b64,status,numero_romaneio,foto_operacao_b64) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"""
+                    _vals=(_dados["numero"],_dados["data"],_dados["setor"],_forn,_cod_f,user_info["nome"],_obs_t,_sig_r_b64,_sig_f_b64,"Troca pendente","",_foto_operacao_b64)
                     _cur_t.execute(_sql_t,_vals); _id_t=_cur_t.fetchone()[0] if _db_t=="postgres" else _cur_t.lastrowid
                     _sql_hist_t="INSERT INTO troca_avarias_historico (troca_id,status_anterior,status_novo,alterado_por,observacao) VALUES (%s,%s,%s,%s,%s)" if _db_t=="postgres" else "INSERT INTO troca_avarias_historico (troca_id,status_anterior,status_novo,alterado_por,observacao) VALUES (?,?,?,?,?)"
                     _cur_t.execute(_sql_hist_t,(_id_t,None,"Troca pendente",user_info["nome"],"Tratativa criada"))
@@ -4103,7 +4120,7 @@ else:
         st.caption("As trocas ficam organizadas por loja. Selecione a pasta da loja e depois o registro para consultar ou atualizar.")
         _conn_c,_db_c=get_db_connection()
         try:
-            _df_t=pd.read_sql_query("SELECT id,numero_controle,data_operacao,setor_loja,fornecedor,codigo_fornecedor,conferente,observacoes,status FROM troca_avarias ORDER BY id DESC",_conn_c)
+            _df_t=pd.read_sql_query("SELECT id,numero_controle,data_operacao,setor_loja,fornecedor,codigo_fornecedor,conferente,observacoes,status,foto_operacao_b64 FROM troca_avarias ORDER BY id DESC",_conn_c)
         finally: _conn_c.close()
         if _df_t.empty:
             st.info("Ainda não há trocas registradas.")
@@ -4125,6 +4142,10 @@ else:
                 st.write(f"**Fornecedor:** {_rowc['fornecedor']} | **Código:** {_rowc['codigo_fornecedor'] or 'N/A'}")
                 st.write(f"**Responsável:** {_rowc['conferente']}")
                 st.write(f"**Observações:** {_rowc['observacoes'] or '—'}")
+                _foto_t_consulta = _rowc.get("foto_operacao_b64")
+                if _foto_t_consulta:
+                    try: st.image(base64.b64decode(_foto_t_consulta), caption="Foto registrada na operação", use_container_width=True)
+                    except Exception: st.warning("Não foi possível abrir a foto registrada.")
                 _conn_i,_=get_db_connection()
                 try:
                     _q_i="SELECT codigo_produto,descricao_produto,quantidade,unidade FROM troca_avarias_itens WHERE troca_id = %s ORDER BY id" if _db_c=="postgres" else "SELECT codigo_produto,descricao_produto,quantidade,unidade FROM troca_avarias_itens WHERE troca_id = ? ORDER BY id"
@@ -4293,47 +4314,37 @@ else:
             with _prod_col:
                 prod_label_sel = st.selectbox("Produto / Código / Barras", options=[""] + prod_nomes_keys, index=0, placeholder="Digite código/nome ou bipe com o coletor...", key=_prod_widget_key)
             with _scan_col:
-                components.html("""
-                <div style="font-family:sans-serif;padding:0 0 4px;">
-                  <button id="hc-rom-live" style="width:100%;min-height:42px;padding:7px 4px;border:1px solid #687078;border-radius:8px;background:#343a40;color:#fff;font-weight:600;font-size:13px;">📷 Scan</button>
-                  <video id="hc-rom-video" playsinline muted style="display:none;width:100%;max-height:150px;object-fit:cover;border-radius:8px;margin-top:5px;"></video>
-                  <div id="hc-rom-status" style="font-size:11px;line-height:1.2;color:#9ca3af;margin-top:3px;">Leitura automática</div>
-                </div>
-                <script>
-                (function(){
-                  const btn=document.getElementById("hc-rom-live"),video=document.getElementById("hc-rom-video"),status=document.getElementById("hc-rom-status");
-                  let stream=null,active=false,detector=null,raf=0,last="";
-                  async function scan(){
-                    if(!active)return;
-                    try{
-                      if(video.readyState>=2){
-                        const codes=await detector.detect(video);
-                        if(codes.length&&codes[0].rawValue){
-                          const value=codes[0].rawValue;
-                          if(value!==last){
-                            last=value;const input=window.parent.document.querySelector('input[aria-label="Produto / Código / Barras"]');
-                            if(input){input.focus();const setter=Object.getOwnPropertyDescriptor(window.parent.HTMLInputElement.prototype,"value").set;setter.call(input,value);input.dispatchEvent(new window.parent.Event("input",{bubbles:true}));input.dispatchEvent(new window.parent.Event("change",{bubbles:true}));input.dispatchEvent(new window.parent.KeyboardEvent("keydown",{key:"Enter",code:"Enter",bubbles:true}));status.textContent="Código lido: "+value;}
-                          }
-                          stop();return;
-                        }
-                      }
-                    }catch(e){}
-                    raf=requestAnimationFrame(scan);
-                  }
-                  function stop(){active=false;if(raf)cancelAnimationFrame(raf);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;video.style.display="none";btn.textContent="📷 Scan";}
-                  btn.addEventListener("click",async()=>{
-                    if(active){stop();return;}
-                    try{
-                      if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error("camera unavailable");
-                      if(!("BarcodeDetector" in window)){status.textContent="Este navegador não oferece leitura automática. Atualize o Chrome.";return;}
-                      detector=new BarcodeDetector({formats:["ean_13","ean_8","upc_a","upc_e","code_128","code_39","itf"]});
-                      stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}}});
-                      video.srcObject=stream;video.style.display="block";await video.play();active=true;last="";btn.textContent="⏹ Parar";status.textContent="Aponte para o código; leitura automática.";scan();
-                    }catch(e){status.textContent="Câmera bloqueada ou sem permissão. Autorize a câmera nas configurações do navegador.";stop();}
-                  });
-                })();
-                </script>
-                """, height=205)
+            _prod_col, _scan_col = st.columns([5, 1], vertical_alignment="bottom")
+            with _prod_col:
+                with st.form(key=f"rom_prod_search_form_{k_suffix}_{i_suffix}"):
+                    _search_prod = st.text_input("Buscar produto por código ou descrição", key=f"rom_prod_search_{k_suffix}_{i_suffix}", placeholder="Digite código exato ou parte da descrição...")
+                    _search_prod_btn = st.form_submit_button("🔎 Pesquisar")
+                if _search_prod_btn:
+                    st.session_state[f"rom_prod_search_result_{k_suffix}_{i_suffix}"] = _search_prod.strip()
+                _qprod = str(st.session_state.get(f"rom_prod_search_result_{k_suffix}_{i_suffix}", "")).strip().lower()
+                _matches_rom = []
+                if _qprod:
+                    for _lab in prod_nomes_keys:
+                        _code = str(_lab.split(" | ", 1)[0]).strip().lower()
+                        _bar = str(prod_bar_dict.get(_lab, "")).strip().lower()
+                        _desc = str(prod_dict[_lab][0] or "").strip().lower()
+                        if _qprod == _code or (_bar and _qprod == _bar) or _qprod in _desc:
+                            _matches_rom.append(_lab)
+                if _matches_rom:
+                    prod_label_sel = st.selectbox("Resultados encontrados", options=[""] + _matches_rom, index=0, placeholder="Selecione o produto...", key=_prod_widget_key)
+                elif _qprod:
+                    st.info("Nenhum produto encontrado. Código interno e código de barras são pesquisados por correspondência exata.")
+                    prod_label_sel = ""
+                else:
+                    st.caption("Digite a pesquisa e pressione Enter ou Pesquisar para listar os produtos.")
+                    prod_label_sel = ""
+            with _scan_col:
+                st.caption("Coletor")
+                st.text_input("Código bipado", key=f"rom_scanner_input_{k_suffix}_{i_suffix}", placeholder="Bipe aqui", label_visibility="collapsed")
+                _scan_value_rom = st.session_state.get(f"rom_scanner_input_{k_suffix}_{i_suffix}", "").strip()
+                if _scan_value_rom:
+                    st.session_state[f"rom_prod_search_result_{k_suffix}_{i_suffix}"] = _scan_value_rom
+                    st.caption("Código recebido; pressione Pesquisar.")
             prod_nome_real = prod_dict[prod_label_sel][0] if prod_label_sel and prod_label_sel != "" and prod_dict else ""
             und_sel = prod_dict[prod_label_sel][1] if prod_label_sel and prod_label_sel != "" and prod_dict else "KG"
             prod_nome_real = prod_dict[prod_label_sel][0] if prod_label_sel and prod_label_sel != "" and prod_dict else ""
