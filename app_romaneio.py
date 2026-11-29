@@ -494,6 +494,28 @@ st.markdown("""
     -webkit-text-fill-color: #d0d4d8 !important;
     opacity: 1 !important;
   }
+  /* Campo de data no iOS/Android: manter valor e calendário legíveis */
+  .stApp [data-testid="stDateInput"] input,
+  .stApp [data-testid="stDateInput"] [data-baseweb="input"] > div,
+  .stApp input[type="date"],
+  .stApp input[type="text"][data-testid*="date"] {
+    background-color: #343a40 !important;
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+    color-scheme: dark !important;
+    border-color: #687078 !important;
+    opacity: 1 !important;
+  }
+  .stApp [data-testid="stDateInput"] input::-webkit-datetime-edit,
+  .stApp [data-testid="stDateInput"] input::-webkit-datetime-edit-fields-wrapper,
+  .stApp [data-testid="stDateInput"] input::-webkit-datetime-edit-text,
+  .stApp [data-testid="stDateInput"] input::-webkit-datetime-edit-month-field,
+  .stApp [data-testid="stDateInput"] input::-webkit-datetime-edit-day-field,
+  .stApp [data-testid="stDateInput"] input::-webkit-datetime-edit-year-field {
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+  }
+  .stApp [data-testid="stDateInput"] svg { fill: #ffffff !important; }
   .stApp [data-baseweb="select"] svg { fill: #ffffff !important; }
   /* Alertas de login e validação: texto sempre legível no celular */
   .stApp [data-testid="stAlert"],
@@ -3928,32 +3950,38 @@ else:
         _kp=f"troca_prod_sel_{sufixo_troca}"; _kpc=f"troca_prod_cod_{sufixo_troca}"; _kpbar=f"troca_prod_bar_{sufixo_troca}"
         def _troca_prod_change():
             _v=st.session_state.get(_kp); st.session_state[_kpc]=str(_v[0] or "") if _v else ""; st.session_state[_kpbar]=str(_v[1] or "") if _v else ""
-        # Scanner do coletor/câmera envia o código para o mesmo seletor pesquisável.
-        components.html("""
-        <div style="display:flex;align-items:center;gap:6px;font-family:sans-serif;">
-          <button id="hc-troca-camera" style="padding:7px 10px;border:1px solid #687078;border-radius:7px;background:#343a40;color:white;font-size:13px;">📷 Ler código de barras</button>
-          <span id="hc-troca-camera-status" style="font-size:12px;color:#9ca3af;">Use o coletor ou a câmera do celular.</span>
-          <video id="hc-troca-camera-video" playsinline style="display:none;width:100%;max-height:140px;margin-top:6px;border-radius:8px;"></video>
-        </div>
-        <script>
-        (function(){
-          const btn=document.getElementById("hc-troca-camera"),status=document.getElementById("hc-troca-camera-status"),video=document.getElementById("hc-troca-camera-video");
-          let stream=null,timer=null;
-          btn.addEventListener("click",async()=>{
-            try{
-              if(!("BarcodeDetector" in window)){status.textContent="Câmera não suportada neste navegador; use o coletor ou digite no campo.";return;}
-              const detector=new BarcodeDetector({formats:["ean_13","ean_8","upc_a","upc_e","code_128","code_39","itf"]});
-              stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
-              video.srcObject=stream;video.style.display="block";await video.play();status.textContent="Aponte para o código de barras.";
-              timer=setInterval(async()=>{try{const found=await detector.detect(video);if(found.length&&found[0].rawValue){const value=found[0].rawValue,doc=window.parent.document;const input=doc.querySelector('input[aria-label="Produto cadastrado (código / barras / descrição)"]');if(input){input.focus();const setter=Object.getOwnPropertyDescriptor(window.parent.HTMLInputElement.prototype,"value").set;setter.call(input,value);input.dispatchEvent(new window.parent.Event("input",{bubbles:true}));input.dispatchEvent(new window.parent.Event("change",{bubbles:true}));input.dispatchEvent(new window.parent.KeyboardEvent("keydown",{key:"Enter",code:"Enter",bubbles:true}));status.textContent="Código lido: "+value;}clearInterval(timer);timer=null;stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;video.style.display="none";}}catch(e){}},250);
-            }catch(e){status.textContent="Não foi possível abrir a câmera. Verifique a permissão."}
-          });
-        })();
-        </script>
-        """, height=220)
-        _prod_sel=st.selectbox("Produto cadastrado (código / barras / descrição)", [None]+list(_prods_t),
-            format_func=lambda x: "Digite descrição, código interno ou código de barras..." if x is None else f"{x[2]} | Código: {x[0] or '—'} | Barras: {x[1] or '—'}",
-            key=_kp,on_change=_troca_prod_change)
+        _troca_prod_col, _troca_scan_col = st.columns([5, 1], vertical_alignment="bottom")
+        with _troca_prod_col:
+            _prod_sel=st.selectbox("Produto cadastrado (código / barras / descrição)", [None]+list(_prods_t),
+                format_func=lambda x: "Digite descrição, código interno ou código de barras..." if x is None else f"{x[2]} | Código: {x[0] or '—'} | Barras: {x[1] or '—'}",
+                key=_kp,on_change=_troca_prod_change)
+        with _troca_scan_col:
+            components.html("""
+            <div style="font-family:sans-serif;padding:0 0 4px;">
+              <button id="hc-troca-scan" style="width:100%;min-height:42px;padding:7px 5px;border:1px solid #687078;border-radius:8px;background:#343a40;color:#fff;font-weight:600;font-size:13px;">📷 Escanear</button>
+              <input id="hc-troca-file" type="file" accept="image/*" capture="environment" style="display:none">
+              <div id="hc-troca-status" style="font-size:11px;line-height:1.2;color:#9ca3af;margin-top:3px;"></div>
+            </div>
+            <script>
+            (function(){
+              const btn=document.getElementById("hc-troca-scan"),file=document.getElementById("hc-troca-file"),status=document.getElementById("hc-troca-status");
+              btn.addEventListener("click",()=>file.click());
+              file.addEventListener("change",async()=>{
+                const img=file.files&&file.files[0];if(!img)return;
+                try{
+                  if(!("BarcodeDetector" in window)){status.textContent="Leitura não suportada neste navegador.";return;}
+                  const detector=new BarcodeDetector({formats:["ean_13","ean_8","upc_a","upc_e","code_128","code_39","itf"]});
+                  const bitmap=await createImageBitmap(img),codes=await detector.detect(bitmap);bitmap.close();
+                  if(!codes.length){status.textContent="Código não identificado. Tente novamente.";return;}
+                  const value=codes[0].rawValue,input=window.parent.document.querySelector('input[aria-label="Produto cadastrado (código / barras / descrição)"]');
+                  if(input){input.focus();const setter=Object.getOwnPropertyDescriptor(window.parent.HTMLInputElement.prototype,"value").set;setter.call(input,value);input.dispatchEvent(new window.parent.Event("input",{bubbles:true}));input.dispatchEvent(new window.parent.Event("change",{bubbles:true}));input.dispatchEvent(new window.parent.KeyboardEvent("keydown",{key:"Enter",code:"Enter",bubbles:true}));status.textContent="Lido: "+value;}
+                  else status.textContent="Campo de produto não encontrado.";
+                }catch(e){status.textContent="Não foi possível ler a imagem. Confira a permissão da câmera.";}
+                file.value="";
+              });
+            })();
+            </script>
+            """, height=78)
         if _kpc not in st.session_state: st.session_state[_kpc]=str(_prod_sel[0] or "") if _prod_sel else ""
         if _kpbar not in st.session_state: st.session_state[_kpbar]=str(_prod_sel[1] or "") if _prod_sel else ""
         _cp1,_cp2=st.columns(2)
@@ -4218,42 +4246,38 @@ else:
         with col_p1:
             _barcode_key = f"rom_barcode_{k_suffix}_{i_suffix}"
             _prod_widget_key = f"prod_sel_{k_suffix}_{i_suffix}"
-            components.html("""
-            <div style="font-family: sans-serif; padding: 4px 0;">
-              <button id="hc-camera-start" style="padding:9px 12px;border:0;border-radius:8px;background:#2e7d32;color:white;font-weight:600;">📷 Ler código pela câmera</button>
-              <span id="hc-camera-status" style="margin-left:8px;font-size:13px;">Aponte a câmera para o código de barras.</span>
-              <video id="hc-camera-video" playsinline style="display:none;width:100%;max-height:180px;margin-top:8px;border-radius:8px;"></video>
-            </div>
-            <script>
-            (function(){
-              const btn=document.getElementById("hc-camera-start");
-              const status=document.getElementById("hc-camera-status");
-              const video=document.getElementById("hc-camera-video");
-              let stream=null, timer=null;
-              btn.addEventListener("click",async function(){
-                try{
-                  if(!("BarcodeDetector" in window)){status.textContent="Este navegador não oferece leitura de código pela câmera. Use o coletor ou digite o código.";return;}
-                  const detector=new BarcodeDetector({formats:["ean_13","ean_8","upc_a","upc_e","code_128","code_39","itf","qr_code"]});
-                  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
-                  video.srcObject=stream;video.style.display="block";await video.play();status.textContent="Câmera ativa. Posicione o código dentro da imagem.";
-                  timer=setInterval(async()=>{
+            _prod_col, _scan_col = st.columns([5, 1], vertical_alignment="bottom")
+            with _prod_col:
+                prod_label_sel = st.selectbox("Produto / Código / Barras", options=[""] + prod_nomes_keys, index=0, placeholder="Digite código/nome ou bipe com o coletor...", key=_prod_widget_key)
+            with _scan_col:
+                components.html("""
+                <div style="font-family:sans-serif;padding:0 0 4px;">
+                  <button id="hc-rom-scan" style="width:100%;min-height:42px;padding:7px 5px;border:1px solid #687078;border-radius:8px;background:#343a40;color:#fff;font-weight:600;font-size:13px;">📷 Escanear</button>
+                  <input id="hc-rom-file" type="file" accept="image/*" capture="environment" style="display:none">
+                  <div id="hc-rom-status" style="font-size:11px;line-height:1.2;color:#9ca3af;margin-top:3px;"></div>
+                </div>
+                <script>
+                (function(){
+                  const btn=document.getElementById("hc-rom-scan"),file=document.getElementById("hc-rom-file"),status=document.getElementById("hc-rom-status");
+                  btn.addEventListener("click",()=>file.click());
+                  file.addEventListener("change",async()=>{
+                    const img=file.files&&file.files[0];if(!img)return;
                     try{
-                      const codes=await detector.detect(video);
-                      if(codes.length&&codes[0].rawValue){
-                        const value=codes[0].rawValue;
-                        const doc=window.parent.document;
-                        const input=doc.querySelector('input[aria-label="Produto / Código / Barras"]');
-                        if(input){const setter=Object.getOwnPropertyDescriptor(window.parent.HTMLInputElement.prototype,"value").set;setter.call(input,value);input.dispatchEvent(new window.parent.Event("input",{bubbles:true}));input.dispatchEvent(new window.parent.Event("change",{bubbles:true}));input.focus();input.dispatchEvent(new window.parent.KeyboardEvent("keydown",{key:"Enter",code:"Enter",bubbles:true}));status.textContent="Código lido: "+value;}
-                        clearInterval(timer);timer=null;stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;video.style.display="none";
-                      }
-                    }catch(e){}
-                  },250);
-                }catch(e){status.textContent="Não foi possível abrir a câmera. Verifique a permissão do navegador ou use o coletor.";}
-              });
-            })();
-            </script>
-            """, height=260)
-            prod_label_sel = st.selectbox("Produto / Código / Barras", options=[""] + prod_nomes_keys, index=0, placeholder="Digite código/nome ou bipe com o coletor...", key=_prod_widget_key)
+                      if(!("BarcodeDetector" in window)){status.textContent="Leitura não suportada neste navegador.";return;}
+                      const detector=new BarcodeDetector({formats:["ean_13","ean_8","upc_a","upc_e","code_128","code_39","itf"]});
+                      const bitmap=await createImageBitmap(img),codes=await detector.detect(bitmap);bitmap.close();
+                      if(!codes.length){status.textContent="Código não identificado. Tente novamente.";return;}
+                      const value=codes[0].rawValue,doc=window.parent.document,input=doc.querySelector('input[aria-label="Produto / Código / Barras"]');
+                      if(input){input.focus();const setter=Object.getOwnPropertyDescriptor(window.parent.HTMLInputElement.prototype,"value").set;setter.call(input,value);input.dispatchEvent(new window.parent.Event("input",{bubbles:true}));input.dispatchEvent(new window.parent.Event("change",{bubbles:true}));input.dispatchEvent(new window.parent.KeyboardEvent("keydown",{key:"Enter",code:"Enter",bubbles:true}));status.textContent="Lido: "+value;}
+                      else status.textContent="Campo de produto não encontrado.";
+                    }catch(e){status.textContent="Não foi possível ler a imagem. Confira a permissão da câmera.";}
+                    file.value="";
+                  });
+                })();
+                </script>
+                """, height=78)
+            prod_nome_real = prod_dict[prod_label_sel][0] if prod_label_sel and prod_label_sel != "" and prod_dict else ""
+            und_sel = prod_dict[prod_label_sel][1] if prod_label_sel and prod_label_sel != "" and prod_dict else "KG"
             prod_nome_real = prod_dict[prod_label_sel][0] if prod_label_sel and prod_label_sel != "" and prod_dict else ""
             und_sel = prod_dict[prod_label_sel][1] if prod_label_sel and prod_label_sel != "" and prod_dict else "KG"
         with col_p2:
