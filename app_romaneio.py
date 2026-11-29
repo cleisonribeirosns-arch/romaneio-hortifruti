@@ -4032,11 +4032,12 @@ else:
                 _prod_sel=None
         with _troca_scan_col:
             st.caption("Coletor")
-            st.text_input("Código bipado", key=f"troca_scanner_input_{sufixo_troca}", placeholder="Bipe aqui", label_visibility="collapsed")
+            def _troca_scanner_enter():
+                _vscan_t = str(st.session_state.get(f"troca_scanner_input_{sufixo_troca}", "")).strip()
+                if _vscan_t: st.session_state[f"troca_prod_search_result_{sufixo_troca}"] = _vscan_t
+            st.text_input("Código bipado", key=f"troca_scanner_input_{sufixo_troca}", placeholder="Bipe aqui", label_visibility="collapsed", on_change=_troca_scanner_enter)
             _scan_value_t = st.session_state.get(f"troca_scanner_input_{sufixo_troca}", "").strip()
-            if _scan_value_t:
-                st.session_state[f"troca_prod_search_result_{sufixo_troca}"] = _scan_value_t
-                st.caption("Código recebido; pressione Pesquisar.")
+            if _scan_value_t: st.caption("Código recebido; confira o resultado da pesquisa.")
         if _kpc not in st.session_state: st.session_state[_kpc]=str(_prod_sel[0] or "") if _prod_sel else ""
         if _kpbar not in st.session_state: st.session_state[_kpbar]=str(_prod_sel[1] or "") if _prod_sel else ""
         # Código interno e barras são preenchidos a partir do produto selecionado,
@@ -4072,6 +4073,7 @@ else:
             _sig_r_b64=_canvas_assinatura_b64(_sig_resp); _sig_f_b64=_canvas_assinatura_b64(_sig_forn)
             _forn=_forn_sel[0] if _forn_sel else ""; _cod_f=str(_forn_sel[1] or "") if _forn_sel else ""
             if not numero_troca.strip(): st.error("Informe o número de controle.")
+            elif data_troca is None: st.error("Informe uma data válida no formato DD/MM/AAAA.")
             elif not setor_troca.strip() or not _forn: st.error("Selecione o fornecedor cadastrado e informe o setor/loja.")
             elif not st.session_state["troca_itens_digitais"]: st.error("Adicione pelo menos um produto.")
             elif not _foto_operacao_t: st.error("Registre uma foto da operação.")
@@ -4340,11 +4342,12 @@ else:
                     prod_label_sel = ""
             with _scan_col:
                 st.caption("Coletor")
-                st.text_input("Código bipado", key=f"rom_scanner_input_{k_suffix}_{i_suffix}", placeholder="Bipe aqui", label_visibility="collapsed")
+                def _rom_scanner_enter():
+                    _vscan = str(st.session_state.get(f"rom_scanner_input_{k_suffix}_{i_suffix}", "")).strip()
+                    if _vscan: st.session_state[f"rom_prod_search_result_{k_suffix}_{i_suffix}"] = _vscan
+                st.text_input("Código bipado", key=f"rom_scanner_input_{k_suffix}_{i_suffix}", placeholder="Bipe aqui", label_visibility="collapsed", on_change=_rom_scanner_enter)
                 _scan_value_rom = st.session_state.get(f"rom_scanner_input_{k_suffix}_{i_suffix}", "").strip()
-                if _scan_value_rom:
-                    st.session_state[f"rom_prod_search_result_{k_suffix}_{i_suffix}"] = _scan_value_rom
-                    st.caption("Código recebido; pressione Pesquisar.")
+                if _scan_value_rom: st.caption("Código recebido; confira o resultado da pesquisa.")
             prod_nome_real = prod_dict[prod_label_sel][0] if prod_label_sel and prod_label_sel != "" and prod_dict else ""
             und_sel = prod_dict[prod_label_sel][1] if prod_label_sel and prod_label_sel != "" and prod_dict else "KG"
             prod_nome_real = prod_dict[prod_label_sel][0] if prod_label_sel and prod_label_sel != "" and prod_dict else ""
