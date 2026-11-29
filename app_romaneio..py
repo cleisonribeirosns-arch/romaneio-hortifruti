@@ -16,6 +16,7 @@ import uuid
 import re
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
+from urllib.parse import quote
 
 # ---------------------------------------------------------
 # SISTEMA DE SEGURANÇA E HASH DE SENHAS
@@ -49,16 +50,36 @@ def buscar_caminho_icone_app():
             return nome
     return None
 
-def buscar_caminho_logo():
-    icone_app = buscar_caminho_icone_app()
-    if icone_app:
-        return icone_app
-    for ext in ["png", "jpg", "jpeg", "PNG", "JPG", "JPEG"]:
-        for prefixo in ["icone_app", "logo_romaneio.png", "logo_romaneio", "logo"]:
-            pos_p = f"{prefixo}.{ext}" if not prefixo.endswith(f".{ext}") else prefixo
-            if os.path.exists(pos_p):
-                return pos_p
+def buscar_caminho_logo_empresa():
+    candidatos_logo = [
+        "logo_romaneio.png",
+        "logo_romaneio.jpg",
+        "logo_romaneio.png.jpg",
+        "logo.png",
+        "logo.jpg",
+        "logo.jpeg",
+        "tela de login padrao.jpeg",
+        "tela de login padrao.jpg",
+        "tela de login padrao.png",
+    ]
+    for nome in candidatos_logo:
+        if os.path.exists(nome) and os.path.isfile(nome):
+            return nome
+
+    if os.path.exists("."):
+        for arq in os.listdir("."):
+            baixo = arq.lower()
+            if os.path.isfile(arq) and "logo" in baixo and "icone" not in baixo:
+                if baixo.endswith((".png", ".jpg", ".jpeg")):
+                    return arq
     return None
+
+
+def buscar_caminho_logo():
+    logo_emp = buscar_caminho_logo_empresa()
+    if logo_emp:
+        return logo_emp
+    return buscar_caminho_icone_app()
 
 def obter_arquivo_b64_e_mime(caminho_imagem):
     if not caminho_imagem or not os.path.exists(caminho_imagem):
@@ -101,21 +122,88 @@ except Exception:
     _device_id = st.session_state.get("_hc_device_id") or str(uuid.uuid4())
     st.session_state["_hc_device_id"] = _device_id
 
+@st.cache_data(show_spinner=False)
 def obter_logo_transparente_b64(caminho_imagem):
     if not caminho_imagem or not os.path.exists(caminho_imagem):
         return ""
     try:
+        from PIL import ImageDraw, ImageFilter
         img = Image.open(caminho_imagem).convert("RGBA")
-        datas = list(img.getdata())
-        newData = []
-        for item in datas:
-            if item[0] > 180 and item[1] > 180 and item[2] > 180:
-                newData.append((255, 255, 255, 0))
-            else:
-                newData.append(item)
-        img.putdata(newData)
+        w, h = img.size
+        px = img.load()
+
+        # Amostra a cor média dos 4 cantos para identificar o fundo externo
+        cantos = [px[0, 0], px[w - 1, 0], px[0, h - 1], px[w - 1, h - 1]]
+        bg_r = sum(c[0] for c in cantos) / 4.0
+        bg_g = sum(c[1] for c in cantos) / 4.0
+        bg_b = sum(c[2] for c in cantos) / 4.0
+
+        visitado = set()
+        fila = []
+        for x in range(w):
+            fila.append((x, 0))
+            fila.append((x, h - 1))
+        for y in range(h):
+            fila.append((0, y))
+            fila.append((w - 1, y))
+        for pt in fila:
+            visitado.add(pt)
+
+        while fila:
+            cx, cy = fila.pop(0)
+            r, g, b, a = px[cx, cy]
+            dist_bg = ((r - bg_r) ** 2 + (g - bg_g) ** 2 + (b - bg_b) ** 2) ** 0.5
+            eh_claro_neutro = (r > 130 and g > 130 and b > 130 and (max(r, g, b) - min(r, g, b)) < 55)
+            if a == 0 or dist_bg < 95 or eh_claro_neutro:
+                px[cx, cy] = (255, 255, 255, 0)
+                for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+                    if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in visitado:
+                        visitado.add((nx, ny))
+                        fila.append((nx, ny))
+
+        # Remove ilhas/fragmentos soltos pequenos desconectados do ícone principal
+        alpha = img.getchannel("A")
+        apx = alpha.load()
+        comp_vis = set()
+        componentes = []
+        for yy in range(h):
+            for xx in range(w):
+                if apx[xx, yy] > 20 and (xx, yy) not in comp_vis:
+                    q = [(xx, yy)]
+                    comp_vis.add((xx, yy))
+                    pts = []
+                    while q:
+                        qx, qy = q.pop(0)
+                        pts.append((qx, qy))
+                        for nx, ny in ((qx + 1, qy), (qx - 1, qy), (qx, qy + 1), (qx, qy - 1)):
+                            if 0 <= nx < w and 0 <= ny < h and apx[nx, ny] > 20 and (nx, ny) not in comp_vis:
+                                comp_vis.add((nx, ny))
+                                q.append((nx, ny))
+                    componentes.append(pts)
+
+        if componentes:
+            maior_comp = set(max(componentes, key=len))
+            for yy in range(h):
+                for xx in range(w):
+                    if (xx, yy) not in maior_comp:
+                        px[xx, yy] = (255, 255, 255, 0)
+
+        bbox = img.getbbox()
+        if bbox:
+            img = img.crop(bbox)
+        cw, ch = img.size
+        # Aplica recorte arredondado interno de segurança para eliminar halos brancos nas bordas
+        margem = max(6, int(min(cw, ch) * 0.03))
+        raio = max(18, int(min(cw, ch) * 0.20))
+        mask = Image.new("L", (cw, ch), 0)
+        draw = ImageDraw.Draw(mask)
+        draw.rounded_rectangle([(margem, margem), (cw - 1 - margem, ch - 1 - margem)], radius=raio, fill=255)
+        mask = mask.filter(ImageFilter.GaussianBlur(radius=1))
+        img_limpa = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+        img_limpa.paste(img, (0, 0), mask=mask)
+
         buffered = io.BytesIO()
-        img.save(buffered, format="PNG")
+        img_limpa.save(buffered, format="PNG")
         return base64.b64encode(buffered.getvalue()).decode("utf-8")
     except Exception:
         return ""
@@ -151,9 +239,16 @@ header {{visibility: hidden;}}
     font-family: sans-serif;
 }}
 .supernova-logo-pulse {{
+    display: block;
     width: 120px;
-    height: auto;
-    margin-bottom: 20px;
+    height: 120px;
+    max-width: 90vw;
+    max-height: 22vh;
+    object-fit: contain;
+    object-position: center;
+    border-radius: 0 !important;
+    overflow: visible;
+    margin: 0 auto 20px;
     animation: pulseLogo 1.2s infinite ease-in-out;
     filter: drop-shadow(0px 15px 25px rgba(0,0,0,0.85)) drop-shadow(0px 5px 10px rgba(0,200,0,0.35));
 }}
@@ -187,7 +282,7 @@ components.html(f"""
         parentDoc.body.appendChild(ov);
         setTimeout(() => {{
             if (ov && ov.parentNode) ov.remove();
-        }}, 550);
+        }}, 120);
     }}
 
     parentDoc.addEventListener('click', function(e) {{
@@ -209,7 +304,7 @@ components.html(f"""
 </script>
 """, height=0)
 
-def spinner_supernova(mensagem="Processando transição...", duracao_minima=0.45):
+def spinner_supernova(mensagem="Processando transição...", duracao_minima=0.0):
     # Componente visual personalizado garantindo a exibição da transição com a logo
     img_tag = f'<img src="data:image/png;base64,{logo_b64_global_overlay}" class="supernova-logo-pulse" />' if logo_b64_global_overlay else '<div style="font-size: 40px; margin-bottom: 20px;">📦</div>'
     
@@ -310,6 +405,17 @@ input, textarea,
     font-weight: 600 !important;
 }
 
+/* Menu principal: opções maiores e em negrito */
+[data-testid="stRadio"] > div[role="radiogroup"] label,
+[data-testid="stRadio"] > div[role="radiogroup"] label p,
+[data-testid="stRadio"] > div[role="radiogroup"] label span {
+    font-size: 21px !important;
+    font-weight: 700 !important;
+}
+[data-testid="stRadio"] > div[role="radiogroup"] label {
+    padding: 9px 12px !important;
+}
+
 @media (max-width: 768px) {
     .stApp .main .block-container {
         padding-left: 0.75rem !important;
@@ -328,6 +434,145 @@ input, textarea,
     .stApp h3, [data-testid="stHeading"] h3 {
         font-size: 1.05rem !important;
     }
+}
+</style>
+""", unsafe_allow_html=True)
+
+
+# ---------------------------------------------------------
+# TEMA CLARO / ESCURO AUTOMÁTICO POR DISPOSITIVO (PRESERVANDO PLANO DE FUNDO)
+# ---------------------------------------------------------
+st.markdown("""
+<style>
+html[data-theme="dark"] .stApp input, html[data-theme="dark"] .stApp textarea,
+.stApp[data-theme="dark"] input, .stApp[data-theme="dark"] textarea,
+body[data-theme="dark"] .stApp input, body[data-theme="dark"] .stApp textarea,
+html[data-theme="dark"] .stApp [data-baseweb="select"] > div,
+[data-theme="dark"] .stApp input, [data-theme="dark"] .stApp textarea,
+[data-theme="dark"] .stApp [data-baseweb="select"] > div {
+ background-color:#343a40 !important;color:#fff !important;-webkit-text-fill-color:#fff !important;border-color:#687078 !important;
+}
+html[data-theme="light"] .stApp input, html[data-theme="light"] .stApp textarea,
+.stApp[data-theme="light"] input, .stApp[data-theme="light"] textarea,
+body[data-theme="light"] .stApp input, body[data-theme="light"] .stApp textarea,
+html[data-theme="light"] .stApp [data-baseweb="select"] > div,
+[data-theme="light"] .stApp input, [data-theme="light"] .stApp textarea,
+[data-theme="light"] .stApp [data-baseweb="select"] > div {
+ background-color:#fff !important;color:#202124 !important;-webkit-text-fill-color:#202124 !important;border-color:#aeb4ba !important;
+}
+.stApp input::placeholder,.stApp textarea::placeholder{color:inherit !important;opacity:.65 !important;-webkit-text-fill-color:inherit !important}
+.stApp [data-baseweb="select"] input{background-color:transparent !important}
+</style>
+""", unsafe_allow_html=True)
+
+# ---------------------------------------------------------
+# CONTRASTE DOS CAMPOS NO CELULAR — PADRÃO CINZA-ESCURO
+# ---------------------------------------------------------
+st.markdown("""
+<style>
+@media (max-width: 768px) {
+  .stApp input:not([type="checkbox"]):not([type="radio"]),
+  .stApp textarea,
+  .stApp [data-baseweb="select"] > div,
+  .stApp [data-baseweb="input"] > div,
+  .stApp [data-baseweb="textarea"] > div {
+    background-color: #343a40 !important;
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+    border-color: #687078 !important;
+    box-shadow: none !important;
+  }
+  .stApp [data-baseweb="select"] input,
+  .stApp [data-baseweb="input"] input,
+  .stApp [data-baseweb="textarea"] textarea {
+    background-color: transparent !important;
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+  }
+  .stApp input::placeholder, .stApp textarea::placeholder {
+    color: #d0d4d8 !important;
+    -webkit-text-fill-color: #d0d4d8 !important;
+    opacity: 1 !important;
+  }
+  /* Botões de navegação e ações: não permitir texto branco sobre botão branco */
+  .stApp [data-testid="stButton"] button,
+  .stApp [data-testid="stDownloadButton"] button,
+  .stApp button[kind="secondary"],
+  .stApp button[data-testid*="baseButton-secondary"] {
+    background-color: #343a40 !important;
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+    border: 1px solid #687078 !important;
+    opacity: 1 !important;
+  }
+  .stApp [data-testid="stButton"] button p,
+  .stApp [data-testid="stButton"] button span,
+  .stApp [data-testid="stDownloadButton"] button p,
+  .stApp [data-testid="stDownloadButton"] button span {
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+  }
+  /* Campo de data digitável da Troca: aplicar cor no input real */
+  input[aria-label="Data da Operação (DD/MM/AAAA)"],
+  input[placeholder="DD/MM/AAAA"],
+  .stApp input[aria-label*="Data da Operação"] {
+    background: #343a40 !important; background-color: #343a40 !important;
+    color: #ffffff !important; -webkit-text-fill-color: #ffffff !important;
+    border: 1px solid #687078 !important; opacity: 1 !important;
+  }
+  /* Campo de data no iOS/Android: manter valor e calendário legíveis */
+  .stApp [data-testid="stDateInput"],
+  .stApp [data-testid="stDateInput"] > div,
+  .stApp [data-testid="stDateInput"] [data-baseweb="input"],
+  .stApp [data-testid="stDateInput"] [data-baseweb="input"] > div,
+  .stApp [data-testid="stDateInput"] input,
+  .stApp [data-testid="stDateInput"] input[type="text"],
+  .stApp input[type="date"] {
+    background: #343a40 !important;
+    background-color: #343a40 !important;
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+    color-scheme: dark !important;
+    border-color: #687078 !important;
+    opacity: 1 !important;
+  }
+  .stApp [data-testid="stDateInput"] * {
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+  }
+  .stApp [data-testid="stDateInput"] [data-baseweb="input"] div {
+    background-color: #343a40 !important;
+  }
+  .stApp [data-testid="stDateInput"] input::-webkit-datetime-edit,
+  .stApp [data-testid="stDateInput"] input::-webkit-datetime-edit-fields-wrapper,
+  .stApp [data-testid="stDateInput"] input::-webkit-datetime-edit-text,
+  .stApp [data-testid="stDateInput"] input::-webkit-datetime-edit-month-field,
+  .stApp [data-testid="stDateInput"] input::-webkit-datetime-edit-day-field,
+  .stApp [data-testid="stDateInput"] input::-webkit-datetime-edit-year-field {
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+  }
+  .stApp [data-testid="stDateInput"] svg { fill: #ffffff !important; }
+  .stApp [data-baseweb="select"] svg { fill: #ffffff !important; }
+  /* Alertas de login e validação: texto sempre legível no celular */
+  .stApp [data-testid="stAlert"],
+  .stApp [data-testid="stAlert"] > div,
+  .stApp [data-testid="stAlert"] [data-testid="stAlertContent"],
+  .stApp [data-testid="stAlert"] [data-testid="stMarkdownContainer"] {
+    background-color: #432126 !important;
+    color: #ffffff !important;
+    border-color: #a34d5a !important;
+  }
+  .stApp [data-testid="stAlert"] p,
+  .stApp [data-testid="stAlert"] span,
+  .stApp [data-testid="stAlert"] div,
+  .stApp [data-testid="stAlert"] li,
+  .stApp [data-testid="stAlert"] strong {
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+    opacity: 1 !important;
+  }
+  .stApp [data-testid="stAlert"] svg { fill: #ffffff !important; color: #ffffff !important; }
 }
 </style>
 """, unsafe_allow_html=True)
@@ -361,9 +606,12 @@ pwa_manifest_json = json.dumps({
 
 pwa_manifest_code = f"""
 <link rel="manifest" href="data:application/manifest+json;charset=utf-8,{pwa_manifest_json}">
-<link rel="apple-touch-icon" href="{icone_src_pwa}">
+<link rel="apple-touch-icon" sizes="180x180" href="{icone_src_pwa}">
+<link rel="icon" type="{icone_mime}" href="{icone_src_pwa}">
 <meta name="theme-color" content="#2E7D32">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="HortiControl">
 """
 st.markdown(pwa_manifest_code, unsafe_allow_html=True)
@@ -449,6 +697,7 @@ def _garantir_schema_postgres(conn):
         "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS tema_bg VARCHAR(255) DEFAULT 'Logomarca Oficial Supernova'",
         "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS notif_desktop INTEGER DEFAULT 0",
         "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS custom_bg_b64 TEXT",
+        "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS loja_atribuida VARCHAR(255) DEFAULT ''",
     ]:
         try:
             cursor.execute(alt_sql)
@@ -538,10 +787,40 @@ def _garantir_schema_postgres(conn):
         nf_baixa_b64 TEXT
     )
     """)
+    cursor.execute("""
+            CREATE TABLE IF NOT EXISTS troca_avarias (
+                id SERIAL PRIMARY KEY,
+                numero_controle VARCHAR(100) UNIQUE NOT NULL,
+                data_operacao VARCHAR(50) NOT NULL,
+                setor_loja VARCHAR(255) NOT NULL,
+                fornecedor VARCHAR(255) NOT NULL,
+                conferente VARCHAR(255) NOT NULL,
+                observacoes TEXT,
+                assinatura_responsavel_b64 TEXT NOT NULL,
+                assinatura_fornecedor_b64 TEXT NOT NULL,
+                codigo_fornecedor VARCHAR(255),
+                status VARCHAR(50) DEFAULT 'Troca pendente',
+                foto_operacao_b64 TEXT,
+                criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+    """)
+    cursor.execute("""
+            CREATE TABLE IF NOT EXISTS troca_avarias_itens (
+                id SERIAL PRIMARY KEY,
+                troca_id INTEGER NOT NULL REFERENCES troca_avarias(id) ON DELETE CASCADE,
+                codigo_produto VARCHAR(255),
+                descricao_produto VARCHAR(500) NOT NULL,
+                quantidade REAL NOT NULL,
+                unidade VARCHAR(50) NOT NULL
+            )
+    """)
     for alt_sql2 in [
         "ALTER TABLE bonificacoes ADD COLUMN IF NOT EXISTS anexo_b64 TEXT",
         "ALTER TABLE romaneios ADD COLUMN IF NOT EXISTS foto_b64 TEXT",
         "ALTER TABLE baixas_avarias ADD COLUMN IF NOT EXISTS nf_baixa_b64 TEXT",
+        "ALTER TABLE troca_avarias ADD COLUMN IF NOT EXISTS codigo_fornecedor VARCHAR(255)",
+        "ALTER TABLE troca_avarias ADD COLUMN IF NOT EXISTS status VARCHAR(50) DEFAULT 'Troca pendente'",
+        "ALTER TABLE troca_avarias ADD COLUMN IF NOT EXISTS foto_operacao_b64 TEXT",
     ]:
         try:
             cursor.execute(alt_sql2)
@@ -571,6 +850,7 @@ def _garantir_tabelas_controle_contingencia(conn_reserva):
     )
     """)
     conn_reserva.commit()
+    st.cache_data.clear()
 
 
 def _registrar_pendencia_contingencia(conn_reserva, tabela, chave_unica, operacao="UPSERT"):
@@ -747,6 +1027,42 @@ def _sincronizar_reserva_para_principal(conn_neon, conn_supabase):
                             (neon_rom_id, it[0], it[1], it[2], it[3], it[4]),
                         )
 
+            elif tabela == "troca_avarias":
+                cur_sup.execute("""
+                    SELECT numero_controle, data_operacao, setor_loja, fornecedor, conferente,
+                           observacoes, assinatura_responsavel_b64, assinatura_fornecedor_b64,
+                           codigo_fornecedor, status
+                    FROM troca_avarias WHERE numero_controle = %s
+                """, (chave_unica,))
+                row_troca = cur_sup.fetchone()
+                if row_troca:
+                    cur_neon.execute("""
+                        INSERT INTO troca_avarias
+                        (numero_controle, data_operacao, setor_loja, fornecedor, conferente, observacoes,
+                         assinatura_responsavel_b64, assinatura_fornecedor_b64, codigo_fornecedor, status)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                        ON CONFLICT (numero_controle) DO UPDATE SET
+                            data_operacao = EXCLUDED.data_operacao,
+                            setor_loja = EXCLUDED.setor_loja,
+                            fornecedor = EXCLUDED.fornecedor,
+                            conferente = EXCLUDED.conferente,
+                            observacoes = EXCLUDED.observacoes,
+                            assinatura_responsavel_b64 = EXCLUDED.assinatura_responsavel_b64,
+                            assinatura_fornecedor_b64 = EXCLUDED.assinatura_fornecedor_b64,
+                            codigo_fornecedor = EXCLUDED.codigo_fornecedor,
+                            status = EXCLUDED.status
+                        RETURNING id
+                    """, row_troca)
+                    neon_troca_id = cur_neon.fetchone()[0]
+                    cur_sup.execute("SELECT codigo_produto, descricao_produto, quantidade, unidade FROM troca_avarias_itens WHERE troca_id = (SELECT id FROM troca_avarias WHERE numero_controle = %s) ORDER BY id", (chave_unica,))
+                    itens_troca_sup = cur_sup.fetchall()
+                    cur_neon.execute("DELETE FROM troca_avarias_itens WHERE troca_id = %s", (neon_troca_id,))
+                    for item_t in itens_troca_sup:
+                        cur_neon.execute("""
+                            INSERT INTO troca_avarias_itens (troca_id, codigo_produto, descricao_produto, quantidade, unidade)
+                            VALUES (%s,%s,%s,%s,%s)
+                        """, (neon_troca_id, item_t[0], item_t[1], item_t[2], item_t[3]))
+
             elif tabela == "bonificacoes":
                 partes = chave_unica.split("||", 2)
                 if len(partes) == 3:
@@ -846,12 +1162,14 @@ def _sincronizar_reserva_para_principal(conn_neon, conn_supabase):
             raise
 
     conn_neon.commit()
+    st.cache_data.clear()
     for lid in sincronizados_ids:
         cur_sup.execute(
             "UPDATE _contingencia_sync_log SET sincronizado = 1, sincronizado_em = CURRENT_TIMESTAMP WHERE id = %s",
             (lid,),
         )
     conn_supabase.commit()
+    st.cache_data.clear()
     return len(sincronizados_ids)
 
 
@@ -931,6 +1249,7 @@ def _espelhar_base_para_reserva(conn_neon, conn_supabase):
             )
 
     conn_supabase.commit()
+    st.cache_data.clear()
 
 
 class _CursorContingenciaWrapper:
@@ -961,6 +1280,14 @@ class _CursorContingenciaWrapper:
                 r_num = c_tmp.fetchone()
                 if r_num:
                     _registrar_pendencia_contingencia(self._conn_reserva, "romaneios", str(r_num[0]))
+            elif "INTO TROCA_AVARIAS " in sql_up and len(p) >= 1:
+                _registrar_pendencia_contingencia(self._conn_reserva, "troca_avarias", str(p[0]))
+            elif "INTO TROCA_AVARIAS_ITENS " in sql_up and len(p) >= 1:
+                c_tmp = self._conn_reserva.cursor()
+                c_tmp.execute("SELECT numero_controle FROM troca_avarias WHERE id = %s", (p[0],))
+                r_troca = c_tmp.fetchone()
+                if r_troca:
+                    _registrar_pendencia_contingencia(self._conn_reserva, "troca_avarias", str(r_troca[0]))
             elif "INTO BONIFICACOES " in sql_up and len(p) >= 3:
                 chave = f"{p[0]}||{p[1]}||{p[2]}"
                 _registrar_pendencia_contingencia(self._conn_reserva, "bonificacoes", chave)
@@ -1075,16 +1402,19 @@ def get_db_connection(ping_only=False):
             conn_neon = _conectar_pg_direto(neon_url, timeout=18, tentativas=2)
             st.session_state["_banco_ativo_modo"] = "Neon (Principal)"
             if not ping_only and supabase_url:
-                try:
-                    conn_sup_tmp = _conectar_pg_direto(supabase_url, timeout=8, tentativas=1)
+                _agora_sync = time_module.time()
+                if _agora_sync - st.session_state.get("_ultimo_check_sync_conn", 0.0) >= 60:
+                    st.session_state["_ultimo_check_sync_conn"] = _agora_sync
                     try:
-                        qtd_sinc = _sincronizar_reserva_para_principal(conn_neon, conn_sup_tmp)
-                        if qtd_sinc > 0:
-                            st.session_state["_qtd_ultima_sincronizacao"] = qtd_sinc
-                    finally:
-                        conn_sup_tmp.close()
-                except Exception:
-                    pass
+                        conn_sup_tmp = _conectar_pg_direto(supabase_url, timeout=8, tentativas=1)
+                        try:
+                            qtd_sinc = _sincronizar_reserva_para_principal(conn_neon, conn_sup_tmp)
+                            if qtd_sinc > 0:
+                                st.session_state["_qtd_ultima_sincronizacao"] = qtd_sinc
+                        finally:
+                            conn_sup_tmp.close()
+                    except Exception:
+                        pass
             return _ConnContingenciaWrapper(conn_neon, em_contingencia=False), "postgres"
         except Exception as e_neon:
             erro_neon = e_neon
@@ -1095,6 +1425,7 @@ def get_db_connection(ping_only=False):
                 _garantir_schema_postgres(conn_sup)
                 _garantir_tabelas_controle_contingencia(conn_sup)
                 conn_sup.commit()
+                st.cache_data.clear()
                 st.session_state["_banco_ativo_modo"] = "Supabase (Contingência Ativa)"
                 if not ping_only:
                     st.warning("⚠️ Neon indisponível no momento. Modo contingência ativado no Supabase — tudo que for salvo será sincronizado automaticamente para o Neon assim que ele voltar.")
@@ -1124,6 +1455,7 @@ def executar_keep_alive_banco():
             cur_n.execute("SELECT 1")
             cur_n.fetchone()
             conn_n.commit()
+            st.cache_data.clear()
             status_detalhes.append("neon:ok")
         except Exception as e_n:
             status_detalhes.append(f"neon:err({e_n})")
@@ -1135,6 +1467,7 @@ def executar_keep_alive_banco():
                 cur_s.execute("SELECT 1")
                 cur_s.fetchone()
                 conn_s.commit()
+                st.cache_data.clear()
                 status_detalhes.append("supabase:ok")
                 if conn_n is not None:
                     sinc = _sincronizar_reserva_para_principal(conn_n, conn_s)
@@ -1208,7 +1541,7 @@ def emitir_notificacao_desktop_web(titulo, mensagem):
     """
     components.html(js_code, height=0)
 
-def enviar_notificacao_google_chat(mensagem):
+def enviar_notificacao_google_chat(mensagem, thread_key=None):
     """Envia uma mensagem ao espaço do Google Chat e registra o resultado nos Logs."""
     try:
         webhook_url = st.secrets["google_chat"]["webhook_url"]
@@ -1222,10 +1555,13 @@ def enviar_notificacao_google_chat(mensagem):
             print("GOOGLE CHAT ERRO: endereço do webhook inválido. Verifique os Secrets.")
             return False
 
-        payload = json.dumps(
-            {"text": str(mensagem)},
-            ensure_ascii=False
-        ).encode("utf-8")
+        if thread_key:
+            _thread_key_url = quote(str(thread_key).strip(), safe="")
+            webhook_url += ("&" if "?" in webhook_url else "?") + "threadKey=" + _thread_key_url + "&messageReplyOption=REPLY_MESSAGE_OR_FAIL"
+        _chat_payload = {"text": str(mensagem)}
+        if thread_key:
+            _chat_payload["thread"] = {"threadKey": str(thread_key).strip()}
+        payload = json.dumps(_chat_payload, ensure_ascii=False).encode("utf-8")
 
         requisicao = Request(
             webhook_url,
@@ -1297,25 +1633,259 @@ def disparar_notificacao_sistema(romaneio_dados, itens_lista):
             mensagem=f"Fornecedor: {forn} | Total de itens: {total_itens}"
         )
 
-@st.cache_data(ttl=60)
+def _normalizar_cabecalho_excel(valor):
+    import unicodedata
+    texto = unicodedata.normalize("NFKD", str(valor or "")).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]+", " ", texto.lower()).strip()
+
+def _ler_excel_repositorio(nome_arquivo):
+    """Lê planilhas XLSX versionadas junto do aplicativo no repositório."""
+    caminho = os.path.join(os.path.dirname(os.path.abspath(__file__)), nome_arquivo)
+    if not os.path.isfile(caminho):
+        return []
+    try:
+        abas = pd.read_excel(caminho, sheet_name=None, dtype=str)
+        return [df.dropna(how="all") for df in abas.values() if df is not None and not df.empty]
+    except Exception as erro_excel:
+        print(f"Não foi possível ler {nome_arquivo}: {type(erro_excel).__name__}: {erro_excel}")
+        return []
+
+def _achar_coluna_excel(df, tipo):
+    """Identifica colunas por nomes completos e abreviados comuns nos cadastros."""
+    colunas = [(col, _normalizar_cabecalho_excel(col)) for col in df.columns]
+
+    def tem_codigo(norm):
+        return "codigo" in norm or norm.startswith("cod ") or norm == "cod"
+
+    if tipo == "nome_produto":
+        # Prioriza descrição/nome do produto e evita colunas de código ou estoque.
+        candidatos = []
+        for original, norm in colunas:
+            if any(x in norm for x in ("codigo", "cod ", "barra", "ean", "unidade", "preco", "valor", "estoque", "saldo")):
+                continue
+            pontos = 0
+            if "produto" in norm: pontos += 5
+            if "descricao" in norm or "descr" in norm: pontos += 4
+            if "nome" in norm: pontos += 3
+            if norm in ("item", "mercadoria"): pontos += 2
+            if pontos: candidatos.append((pontos, original))
+        if candidatos:
+            return max(candidatos, key=lambda x: x[0])[1]
+
+    elif tipo == "codigo_produto":
+        candidatos = []
+        for original, norm in colunas:
+            if not tem_codigo(norm) and not any(x in norm for x in ("sku", "referencia")):
+                continue
+            if any(x in norm for x in ("barra", "ean", "fornecedor", "forn", "cnpj")):
+                continue
+            pontos = 1
+            if "produto" in norm or "prod " in norm: pontos += 5
+            if "interno" in norm or "item" in norm or "sku" in norm: pontos += 3
+            if norm in ("codigo", "cod"): pontos += 2
+            candidatos.append((pontos, original))
+        if candidatos:
+            return max(candidatos, key=lambda x: x[0])[1]
+
+    elif tipo == "codigo_barras":
+        for original, norm in colunas:
+            if any(x in norm for x in ("barra", "ean", "gtin")):
+                return original
+
+    elif tipo == "unidade":
+        for original, norm in colunas:
+            if "unidade" in norm or norm in ("und", "un", "um"):
+                return original
+
+    elif tipo == "nome_fornecedor":
+        candidatos = []
+        for original, norm in colunas:
+            if any(x in norm for x in ("codigo", "cod ", "cnpj", "cpf")):
+                continue
+            pontos = 0
+            if "fornecedor" in norm or "forn " in norm: pontos += 5
+            if "razao social" in norm or "nome fantasia" in norm: pontos += 5
+            if "nome" in norm: pontos += 3
+            if norm in ("empresa", "cliente"): pontos += 1
+            if pontos: candidatos.append((pontos, original))
+        if candidatos:
+            return max(candidatos, key=lambda x: x[0])[1]
+
+    elif tipo == "codigo_fornecedor":
+        candidatos = []
+        for original, norm in colunas:
+            if not tem_codigo(norm):
+                continue
+            if any(x in norm for x in ("cnpj", "cpf", "barra")):
+                continue
+            pontos = 1
+            if "fornecedor" in norm or "forn" in norm: pontos += 6
+            if norm in ("codigo", "cod"): pontos += 2
+            candidatos.append((pontos, original))
+        if candidatos:
+            return max(candidatos, key=lambda x: x[0])[1]
+    return None
+
+
+def _valor_excel_texto(valor):
+    """Converte valores Excel em texto sem 'nan' ou sufixo .0 em códigos."""
+    if valor is None or pd.isna(valor):
+        return ""
+    texto = str(valor).strip()
+    if texto.lower() in ("nan", "none", "nat"):
+        return ""
+    if re.fullmatch(r"\d+\.0", texto):
+        texto = texto[:-2]
+    return texto
+
+def _codigo_barras_planilha(valor):
+    """Converte o código de barras do Excel em texto e remove os dois zeros finais."""
+    texto = _valor_excel_texto(valor)
+    if not texto:
+        return ""
+    # Excel pode devolver código numérico como 12345.0; elimina primeiro o .0.
+    if re.fullmatch(r"\d+\.0", texto):
+        texto = texto[:-2]
+    # A coluna A contém dois zeros finais de preenchimento que devem ser removidos.
+    if texto.endswith("00"):
+        texto = texto[:-2]
+    return texto.strip()
+
+
+@st.cache_data(ttl=300, show_spinner=False)
 def carregar_produtos_cached():
+    produtos_excel = []
+    # Colunas fixas informadas na planilha:
+    # A = código de barras; C = código interno; E = descrição completa.
+    for nome_arquivo in ("PRODUTOS.xlsx", "PRODUTO ESTOQUE.xlsx"):
+        for df in _ler_excel_repositorio(nome_arquivo):
+            if len(df.columns) < 5:
+                continue
+            c_bar, c_cod, c_nome = df.columns[0], df.columns[2], df.columns[4]
+            c_un = _achar_coluna_excel(df, "unidade")
+            for _, row in df.iterrows():
+                nome = _valor_excel_texto(row.get(c_nome, ""))
+                if not nome or nome.lower() in ("nan", "none", "produto", "descrição", "descricao"):
+                    continue
+                cod = _valor_excel_texto(row.get(c_cod, ""))
+                bar = _codigo_barras_planilha(row.get(c_bar, ""))
+                un = _valor_excel_texto(row.get(c_un, "")).upper() if c_un is not None else "KG"
+                if not un or un.lower() == "nan":
+                    un = "KG"
+                produtos_excel.append((cod, bar, nome, un))
+
+    # Produtos do Excel são priorizados, pois contêm a descrição e os códigos corretos.
+    produtos = list(produtos_excel)
     conn, db_type = get_db_connection()
     try:
         cursor = conn.cursor()
-        cursor.execute("SELECT codigo_produto, codigo_barras, nome, unidade_padrao FROM produtos ORDER BY id DESC")
-        prods = cursor.fetchall()
-        return prods
+        cursor.execute("SELECT codigo_produto, codigo_barras, nome, unidade_padrao FROM produtos ORDER BY nome ASC")
+        produtos.extend(cursor.fetchall())
     finally:
         conn.close()
 
-@st.cache_data(ttl=60)
+    # Deduplica preferencialmente por código interno; complementa campos ausentes.
+    unicos = {}
+    for p in produtos:
+        p = tuple(_valor_excel_texto(v) if i < 3 else (v or "KG") for i, v in enumerate(p))
+        cod, bar, nome, un = p
+        chave = ("cod", str(cod).strip()) if cod else (("bar", str(bar).strip()) if bar else ("nome", _normalizar_cabecalho_excel(nome)))
+        if not chave[-1]:
+            continue
+        if chave not in unicos:
+            unicos[chave] = (cod, bar, nome, un)
+        else:
+            atual = list(unicos[chave])
+            # Mantém a descrição do Excel quando disponível e completa códigos/unidade.
+            for i in (0, 1, 3):
+                if not atual[i] and p[i]:
+                    atual[i] = p[i]
+            if nome and (not atual[2] or str(atual[2]).isdigit()):
+                atual[2] = nome
+            unicos[chave] = tuple(atual)
+    return sorted(unicos.values(), key=lambda p: str(p[2]).casefold())
+
+
+@st.cache_data(ttl=300, show_spinner=False)
 def carregar_fornecedores_cached():
+    fornecedores_excel = []
+    # Colunas fixas informadas: A = código do fornecedor; B = nome completo.
+    for df in _ler_excel_repositorio("FORNECEDORES.xlsx"):
+        if len(df.columns) < 2:
+            continue
+        c_cod, c_nome = df.columns[0], df.columns[1]
+        for _, row in df.iterrows():
+            nome = _valor_excel_texto(row.get(c_nome, ""))
+            cod = _valor_excel_texto(row.get(c_cod, ""))
+            if not nome or nome.lower() in ("nan", "none", "fornecedor", "nome"):
+                continue
+            fornecedores_excel.append((nome, cod))
+
+    # Excel vem primeiro para priorizar o nome/código da planilha.
+    fornecedores = list(fornecedores_excel)
     conn, db_type = get_db_connection()
     try:
         cursor = conn.cursor()
-        cursor.execute("SELECT nome, codigo_fornecedor FROM fornecedores ORDER BY id DESC")
-        forns = cursor.fetchall()
-        return forns
+        cursor.execute("SELECT nome, codigo_fornecedor FROM fornecedores ORDER BY nome ASC")
+        fornecedores.extend(cursor.fetchall())
+    finally:
+        conn.close()
+
+    unicos = {}
+    for f in fornecedores:
+        nome = _valor_excel_texto(f[0])
+        cod = _valor_excel_texto(f[1])
+        if not nome:
+            continue
+        chave = ("cod", cod) if cod else ("nome", _normalizar_cabecalho_excel(nome))
+        if not chave[-1]:
+            continue
+        if chave not in unicos:
+            unicos[chave] = (nome, cod)
+        else:
+            atual = list(unicos[chave])
+            if not atual[1] and cod:
+                atual[1] = cod
+            unicos[chave] = tuple(atual)
+    return sorted(unicos.values(), key=lambda f: str(f[0]).casefold())
+
+@st.cache_data(ttl=45, show_spinner=False)
+def _carregar_romaneios_e_totais_cached():
+    conn, _ = get_db_connection()
+    try:
+        df_rom = pd.read_sql_query("SELECT id, numero_romaneio, loja, loja_origem, loja_destino, data_recebimento, fornecedor, codigo_fornecedor, telefone_fornecedor, conferente, pagamento_a_vista, data_pagamento, caminho_foto, assinatura_conferente, assinatura_entregador, status_nota, tipo_operacao, observacoes, ass_conf_b64, ass_ent_b64 FROM romaneios ORDER BY id DESC", conn)
+        df_all_itens = pd.read_sql_query("SELECT romaneio_id, SUM(valor_total) as valor_total_rom FROM romaneio_itens GROUP BY romaneio_id", conn)
+        return df_rom, df_all_itens
+    finally:
+        conn.close()
+
+@st.cache_data(ttl=45, show_spinner=False)
+def _carregar_bonificacoes_cached():
+    conn, _ = get_db_connection()
+    try:
+        return pd.read_sql_query("SELECT id, numero_nota, loja, data_entrada, valor_bonificacao, status, produto_hortifruti, caminho_anexo, tipo_bonificacao, anexo_b64 FROM bonificacoes ORDER BY id DESC", conn)
+    finally:
+        conn.close()
+
+@st.cache_data(ttl=45, show_spinner=False)
+def _carregar_baixas_avarias_cached():
+    conn, _ = get_db_connection()
+    try:
+        return pd.read_sql_query("SELECT id, loja_baixa, data_baixa, ref_bon_transferen, nf_baixa, nf_b_entrada, produto_hortifruti, quantidade_kg_cx, valor_total_avaria, saldo_restante_nota, saldo_total_disponivel, nf_baixa_b64 FROM baixas_avarias ORDER BY id DESC", conn)
+    finally:
+        conn.close()
+
+@st.cache_data(ttl=45, show_spinner=False)
+def _carregar_dados_bi_cached():
+    conn, _ = get_db_connection()
+    try:
+        df_roms = pd.read_sql_query("SELECT id, numero_romaneio, loja, loja_origem, loja_destino, data_recebimento, fornecedor, codigo_fornecedor, conferente, pagamento_a_vista, data_pagamento, status_nota, tipo_operacao, observacoes FROM romaneios ORDER BY id DESC", conn)
+        df_itens = pd.read_sql_query("SELECT romaneio_id, produto, quantidade, unidade, valor_unitario, valor_total FROM romaneio_itens", conn)
+        df_bonf_rel = pd.read_sql_query("SELECT id, loja, data_entrada, valor_bonificacao, status, produto_hortifruti, tipo_bonificacao FROM bonificacoes ORDER BY id DESC", conn)
+        df_baixas_rel = pd.read_sql_query("SELECT id, loja_baixa, data_baixa, produto_hortifruti, quantidade_kg_cx, valor_total_avaria FROM baixas_avarias ORDER BY id DESC", conn)
+        df_trocas_rel = pd.read_sql_query("SELECT id, numero_controle, data_operacao, setor_loja, fornecedor, codigo_fornecedor, conferente, observacoes, status, criado_em FROM troca_avarias ORDER BY id DESC", conn)
+        df_troca_itens_rel = pd.read_sql_query("SELECT troca_id, codigo_produto, descricao_produto, quantidade, unidade FROM troca_avarias_itens", conn)
+        return df_roms, df_itens, df_bonf_rel, df_baixas_rel, df_trocas_rel, df_troca_itens_rel
     finally:
         conn.close()
 
@@ -1380,7 +1950,7 @@ def exibir_foto_modal(caminho_foto, b64_foto=None):
     st.warning("Arquivo de anexo não encontrado no servidor ou formato inválido.")
 
 def desenhar_fundo_pdf(canvas_doc, doc_obj):
-    logo_p = buscar_caminho_logo()
+    logo_p = buscar_caminho_logo_empresa() or buscar_caminho_logo()
     if logo_p and os.path.exists(logo_p):
         try:
             canvas_doc.saveState()
@@ -1394,19 +1964,48 @@ def desenhar_fundo_pdf(canvas_doc, doc_obj):
         except Exception:
             canvas_doc.restoreState()
 
-def seletor_data_unificado(label_titulo, key_prefix):
+def _aplicar_mascara_data_str(valor):
+    digitos = "".join(filter(str.isdigit, str(valor or "")))[:8]
+    if len(digitos) <= 2:
+        return digitos
+    if len(digitos) <= 4:
+        return f"{digitos[:2]}/{digitos[2:]}"
+    return f"{digitos[:2]}/{digitos[2:4]}/{digitos[4:]}"
+
+def seletor_data_unificado(label_titulo, key_prefix, dentro_de_form=False):
     hoje = datetime.now(ZoneInfo("America/Manaus"))
     st.markdown(f"**{label_titulo}**")
-    data_selecionada = st.date_input(
-        label_titulo,
-        value=hoje.date(),
-        min_value=datetime(2000, 1, 1).date(),
-        max_value=datetime(2150, 12, 31).date(),
-        format="DD/MM/YYYY",
-        key=f"{key_prefix}_date_input_ciss",
-        label_visibility="collapsed"
-    )
-    return data_selecionada
+    txt_key = f"{key_prefix}_date_text_input"
+    if txt_key not in st.session_state:
+        st.session_state[txt_key] = hoje.strftime("%d/%m/%Y")
+
+    def _formatar_data_digitada():
+        st.session_state[txt_key] = _aplicar_mascara_data_str(st.session_state.get(txt_key, ""))
+
+    if dentro_de_form:
+        data_txt = st.text_input(
+            label_titulo,
+            key=txt_key,
+            max_chars=10,
+            placeholder="DD/MM/AAAA",
+            label_visibility="collapsed"
+        )
+        data_txt_fmt = _aplicar_mascara_data_str(data_txt)
+    else:
+        data_txt = st.text_input(
+            label_titulo,
+            key=txt_key,
+            max_chars=10,
+            placeholder="DD/MM/AAAA",
+            on_change=_formatar_data_digitada,
+            label_visibility="collapsed"
+        )
+        data_txt_fmt = str(data_txt).strip()
+
+    try:
+        return datetime.strptime(data_txt_fmt.strip(), "%d/%m/%Y").date()
+    except Exception:
+        return None
 
 def garantir_tabela_configuracoes_dispositivo():
     """Cria a tabela de preferências visuais vinculadas ao navegador/aparelho."""
@@ -1432,10 +2031,12 @@ def garantir_tabela_configuracoes_dispositivo():
                 )
             """)
         conn.commit()
+        st.cache_data.clear()
     finally:
         conn.close()
 
 
+@st.cache_data(ttl=120, show_spinner=False)
 def carregar_configuracoes_dispositivo(device_id):
     padrao = {"fonte_cor": "#F8FAFC", "fonte_tamanho": 16}
     conn, db_type = get_db_connection()
@@ -1479,6 +2080,8 @@ def salvar_configuracoes_dispositivo(device_id, fonte_cor, fonte_tamanho):
                     atualizado_em = CURRENT_TIMESTAMP
             """, (device_id, fonte_cor, int(fonte_tamanho)))
         conn.commit()
+        st.cache_data.clear()
+        carregar_configuracoes_dispositivo.clear()
     except Exception:
         conn.rollback()
         raise
@@ -1500,7 +2103,9 @@ def init_db():
                 perfil VARCHAR(255) NOT NULL,
                 tema_bg VARCHAR(255) DEFAULT 'Logomarca Oficial Supernova',
                 notif_desktop INTEGER DEFAULT 0,
-                custom_bg_b64 TEXT
+                custom_bg_b64 TEXT,
+                loja_atribuida VARCHAR(255) DEFAULT '',
+                menus_permitidos TEXT DEFAULT ''
             )
             """)
             cursor.execute("""
@@ -1514,6 +2119,8 @@ def init_db():
                 cursor.execute("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS tema_bg VARCHAR(255) DEFAULT 'Logomarca Oficial Supernova'")
                 cursor.execute("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS notif_desktop INTEGER DEFAULT 0")
                 cursor.execute("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS custom_bg_b64 TEXT")
+                cursor.execute("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS loja_atribuida VARCHAR(255) DEFAULT ''")
+                cursor.execute("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS menus_permitidos TEXT DEFAULT ''")
             except Exception:
                 pass
 
@@ -1600,6 +2207,30 @@ def init_db():
                 nf_baixa_b64 TEXT
             )
             """)
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS troca_avarias (
+                id SERIAL PRIMARY KEY,
+                numero_controle VARCHAR(100) UNIQUE NOT NULL,
+                data_operacao VARCHAR(50) NOT NULL,
+                setor_loja VARCHAR(255) NOT NULL,
+                fornecedor VARCHAR(255) NOT NULL,
+                conferente VARCHAR(255) NOT NULL,
+                observacoes TEXT,
+                assinatura_responsavel_b64 TEXT NOT NULL,
+                assinatura_fornecedor_b64 TEXT NOT NULL,
+                criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+            """)
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS troca_avarias_itens (
+                id SERIAL PRIMARY KEY,
+                troca_id INTEGER NOT NULL REFERENCES troca_avarias(id) ON DELETE CASCADE,
+                codigo_produto VARCHAR(255),
+                descricao_produto VARCHAR(500) NOT NULL,
+                quantidade REAL NOT NULL,
+                unidade VARCHAR(50) NOT NULL
+            )
+            """)
             try:
                 cursor.execute("ALTER TABLE bonificacoes ADD COLUMN IF NOT EXISTS anexo_b64 TEXT")
                 cursor.execute("ALTER TABLE romaneios ADD COLUMN IF NOT EXISTS foto_b64 TEXT")
@@ -1607,6 +2238,27 @@ def init_db():
             except Exception:
                 pass
 
+            for _sql_troca_mig in [
+                "ALTER TABLE troca_avarias ADD COLUMN IF NOT EXISTS codigo_fornecedor VARCHAR(255)",
+                "ALTER TABLE troca_avarias ADD COLUMN IF NOT EXISTS status VARCHAR(50) DEFAULT 'Troca pendente'",
+                "ALTER TABLE troca_avarias ADD COLUMN IF NOT EXISTS numero_romaneio VARCHAR(255)"
+            ]:
+                try:
+                    cursor.execute(_sql_troca_mig)
+                except Exception:
+                    pass
+            cursor.execute("UPDATE troca_avarias SET status = 'Troca realizada' WHERE status = 'Trocado'")
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS troca_avarias_historico (
+                    id SERIAL PRIMARY KEY,
+                    troca_id INTEGER NOT NULL REFERENCES troca_avarias(id) ON DELETE CASCADE,
+                    status_anterior VARCHAR(100),
+                    status_novo VARCHAR(100) NOT NULL,
+                    alterado_por VARCHAR(255) NOT NULL,
+                    data_hora TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    observacao TEXT
+                )
+            """)
             cursor.execute("SELECT * FROM usuarios WHERE login = %s", ('908',))
             usr_adm = cursor.fetchone()
             senha_hash_adm = gerar_hash_senha('0332')
@@ -1625,7 +2277,9 @@ def init_db():
                 perfil TEXT NOT NULL,
                 tema_bg TEXT DEFAULT 'Logomarca Oficial Supernova',
                 notif_desktop INTEGER DEFAULT 0,
-                custom_bg_b64 TEXT
+                custom_bg_b64 TEXT,
+                loja_atribuida VARCHAR(255) DEFAULT '',
+                menus_permitidos TEXT DEFAULT ''
             )
             """)
             cursor.execute("""
@@ -1639,6 +2293,8 @@ def init_db():
                 cursor.execute("ALTER TABLE usuarios ADD COLUMN tema_bg TEXT DEFAULT 'Logomarca Oficial Supernova'")
                 cursor.execute("ALTER TABLE usuarios ADD COLUMN notif_desktop INTEGER DEFAULT 0")
                 cursor.execute("ALTER TABLE usuarios ADD COLUMN custom_bg_b64 TEXT")
+                cursor.execute("ALTER TABLE usuarios ADD COLUMN loja_atribuida TEXT DEFAULT ''")
+                cursor.execute("ALTER TABLE usuarios ADD COLUMN menus_permitidos TEXT DEFAULT ''")
             except Exception:
                 pass
 
@@ -1726,6 +2382,34 @@ def init_db():
                 nf_baixa_b64 TEXT
             )
             """)
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS troca_avarias (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                numero_controle TEXT UNIQUE NOT NULL,
+                data_operacao TEXT NOT NULL,
+                setor_loja TEXT NOT NULL,
+                fornecedor TEXT NOT NULL,
+                conferente TEXT NOT NULL,
+                observacoes TEXT,
+                assinatura_responsavel_b64 TEXT NOT NULL,
+                assinatura_fornecedor_b64 TEXT NOT NULL,
+                codigo_fornecedor TEXT,
+                status TEXT DEFAULT 'Troca pendente',
+                foto_operacao_b64 TEXT,
+                criado_em TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+            """)
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS troca_avarias_itens (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                troca_id INTEGER NOT NULL,
+                codigo_produto TEXT,
+                descricao_produto TEXT NOT NULL,
+                quantidade REAL NOT NULL,
+                unidade TEXT NOT NULL,
+                FOREIGN KEY (troca_id) REFERENCES troca_avarias(id) ON DELETE CASCADE
+            )
+            """)
             try:
                 cursor.execute("ALTER TABLE bonificacoes ADD COLUMN anexo_b64 TEXT")
                 cursor.execute("ALTER TABLE romaneios ADD COLUMN foto_b64 TEXT")
@@ -1733,6 +2417,29 @@ def init_db():
             except Exception:
                 pass
 
+            for _sql_troca_mig in [
+                "ALTER TABLE troca_avarias ADD COLUMN codigo_fornecedor TEXT",
+                "ALTER TABLE troca_avarias ADD COLUMN status TEXT DEFAULT 'Troca pendente'",
+                "ALTER TABLE troca_avarias ADD COLUMN foto_operacao_b64 TEXT",
+                "ALTER TABLE troca_avarias ADD COLUMN numero_romaneio TEXT"
+            ]:
+                try:
+                    cursor.execute(_sql_troca_mig)
+                except Exception:
+                    pass
+            cursor.execute("UPDATE troca_avarias SET status = 'Troca realizada' WHERE status = 'Trocado'")
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS troca_avarias_historico (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    troca_id INTEGER NOT NULL,
+                    status_anterior TEXT,
+                    status_novo TEXT NOT NULL,
+                    alterado_por TEXT NOT NULL,
+                    data_hora TEXT DEFAULT CURRENT_TIMESTAMP,
+                    observacao TEXT,
+                    FOREIGN KEY (troca_id) REFERENCES troca_avarias(id) ON DELETE CASCADE
+                )
+            """)
             cursor.execute("SELECT * FROM usuarios WHERE login = '908'")
             usr_adm = cursor.fetchone()
             senha_hash_adm = gerar_hash_senha('0332')
@@ -1742,6 +2449,7 @@ def init_db():
                     (senha_hash_adm,)
                 )
         conn.commit()
+        st.cache_data.clear()
     except Exception as e:
         conn.rollback()
         raise e
@@ -1758,8 +2466,10 @@ def manter_sessao_ativa_periodica():
         except Exception:
             pass
 
-init_db()
-garantir_tabela_configuracoes_dispositivo()
+if not st.session_state.get("_schema_inicializado"):
+    init_db()
+    garantir_tabela_configuracoes_dispositivo()
+    st.session_state["_schema_inicializado"] = True
 manter_sessao_ativa_periodica()
 
 if "usuario_logado" not in st.session_state:
@@ -1771,12 +2481,12 @@ def fazer_login(login_ou_nome, senha):
         cursor = conn.cursor()
         if db_type == "postgres":
             cursor.execute(
-                "SELECT id, nome, perfil, login, senha, tema_bg, notif_desktop, custom_bg_b64 FROM usuarios WHERE login = %s OR LOWER(nome) = LOWER(%s)",
+                "SELECT id, nome, perfil, login, senha, tema_bg, notif_desktop, custom_bg_b64, loja_atribuida, menus_permitidos FROM usuarios WHERE login = %s OR LOWER(nome) = LOWER(%s)",
                 (login_ou_nome.strip(), login_ou_nome.strip()),
             )
         else:
             cursor.execute(
-                "SELECT id, nome, perfil, login, senha, tema_bg, notif_desktop, custom_bg_b64 FROM usuarios WHERE login = ? OR nome COLLATE NOCASE = ?",
+                "SELECT id, nome, perfil, login, senha, tema_bg, notif_desktop, custom_bg_b64, loja_atribuida, menus_permitidos FROM usuarios WHERE login = ? OR nome COLLATE NOCASE = ?",
                 (login_ou_nome.strip(), login_ou_nome.strip()),
             )
         usr = cursor.fetchone()
@@ -1790,7 +2500,8 @@ def fazer_login(login_ou_nome, senha):
                         (hash_novo, usr[0])
                     )
                     conn.commit()
-                return (usr[0], usr[1], usr[2], usr[3], usr[5], usr[6], usr[7])
+                    st.cache_data.clear()
+                return (usr[0], usr[1], usr[2], usr[3], usr[5], usr[6], usr[7], usr[8], usr[9])
         return None
     finally:
         conn.close()
@@ -2136,6 +2847,544 @@ def gerar_pdf_relatorio_gerencial_bi(metrics_dict, df_bonf_sub, df_baixas_sub):
     buffer.seek(0)
     return buffer
 
+
+# ==============================================================================
+# MÓDULO CHATCONTROL - ASSISTENTE INTELIGENTE DE LOGÍSTICA & RELATÓRIOS
+# ==============================================================================
+LOJAS_MAP_CC = {
+    "02": "Loja 02 - Nova Cidade",
+    "nova cidade": "Loja 02 - Nova Cidade",
+    "03": "Loja 03 - Terra Nova",
+    "terra nova": "Loja 03 - Terra Nova",
+    "04": "Loja 04 - Manoa",
+    "manoa": "Loja 04 - Manoa",
+    "05": "Loja 05 - Zumbi",
+    "zumbi": "Loja 05 - Zumbi",
+    "06": "Loja 06 - Oswaldo Frota",
+    "oswaldo frota": "Loja 06 - Oswaldo Frota",
+    "07": "Loja 07 - Mosaico",
+    "mosaico": "Loja 07 - Mosaico",
+}
+
+
+def _cc_detectar_loja(texto_lower: str, lojas_disponiveis: list) -> str | None:
+    for chave, padrao in LOJAS_MAP_CC.items():
+        if re.search(rf"\b{re.escape(chave)}\b", texto_lower):
+            for lj in lojas_disponiveis:
+                if chave in lj.lower() or padrao.split("-")[-1].strip().lower() in lj.lower():
+                    return lj
+            return padrao
+    for lj in lojas_disponiveis:
+        if lj.lower() in texto_lower:
+            return lj
+    return None
+
+
+def _cc_filtrar_periodo(df: pd.DataFrame, col_data: str, texto_lower: str) -> tuple[pd.DataFrame, str]:
+    if df.empty or col_data not in df.columns:
+        return df, "Todo o histórico"
+
+    agora = datetime.now(ZoneInfo("America/Manaus"))
+    datas = pd.to_datetime(df[col_data].astype(str).str.split(" ").str[0], format="%d/%m/%Y", errors="coerce")
+
+    if "hoje" in texto_lower:
+        return df[datas.dt.date == agora.date()], f"Hoje ({agora.strftime('%d/%m/%Y')})"
+    if "ontem" in texto_lower:
+        ontem = (agora - timedelta(days=1)).date()
+        return df[datas.dt.date == ontem], f"Ontem ({ontem.strftime('%d/%m/%Y')})"
+    if "7 dias" in texto_lower or "semana" in texto_lower:
+        limite = (agora - timedelta(days=7)).replace(tzinfo=None)
+        return df[datas >= limite], "Últimos 7 dias"
+    if "30 dias" in texto_lower or "mês" in texto_lower or "mes" in texto_lower:
+        limite = (agora - timedelta(days=30)).replace(tzinfo=None)
+        return df[datas >= limite], "Últimos 30 dias"
+    if "90 dias" in texto_lower or "trimestre" in texto_lower:
+        limite = (agora - timedelta(days=90)).replace(tzinfo=None)
+        return df[datas >= limite], "Últimos 90 dias"
+
+    m_data = re.search(r"(\d{2}/\d{2}/\d{4})", texto_lower)
+    if m_data:
+        dt_alvo = pd.to_datetime(m_data.group(1), format="%d/%m/%Y", errors="coerce")
+        if pd.notna(dt_alvo):
+            return df[datas.dt.date == dt_alvo.date()], f"Data {m_data.group(1)}"
+
+    return df, "Todo o histórico"
+
+
+def _cc_gerar_excel_bytes(abas: dict) -> tuple[bytes, str, str]:
+    try:
+        import openpyxl  # noqa: F401
+        buffer = io.BytesIO()
+        with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+            for nome_aba, df_aba in abas.items():
+                nome_limpo = re.sub(r"[\\/*?:\[\]]", "_", nome_aba)[:31] or "Dados"
+                df_export = df_aba.copy() if not df_aba.empty else pd.DataFrame({"Aviso": ["Sem registros no filtro"]})
+                df_export.to_excel(writer, sheet_name=nome_limpo, index=False)
+                ws = writer.sheets[nome_limpo]
+                for col in ws.columns:
+                    max_len = max(len(str(cell.value or "")) for cell in col)
+                    ws.column_dimensions[col[0].column_letter].width = min(max(max_len + 3, 12), 45)
+        buffer.seek(0)
+        return buffer.getvalue(), "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    except ImportError:
+        primeiro_df = next(iter(abas.values())) if abas else pd.DataFrame()
+        csv_bytes = primeiro_df.to_csv(index=False, sep=";").encode("utf-8-sig")
+        return csv_bytes, "csv", "text/csv"
+
+
+def _cc_gerar_pdf_dinamico(titulo_relatorio: str, subtitulo: str, df_dados: pd.DataFrame, resumo_rodape: str) -> bytes:
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=landscape(letter), rightMargin=25, leftMargin=25, topMargin=25, bottomMargin=25)
+    story = []
+    styles = getSampleStyleSheet()
+    style_cell = ParagraphStyle("CCCell", parent=styles["Normal"], alignment=1, fontName="Helvetica", fontSize=8)
+    style_head = ParagraphStyle("CCHead", parent=styles["Normal"], alignment=1, fontName="Helvetica-Bold", fontSize=8, textColor=colors.whitesmoke)
+
+    logo_path = buscar_caminho_logo()
+    logo_img = RLImage(logo_path, width=65, height=42) if logo_path and os.path.exists(logo_path) else Paragraph("<b>SUPERNOVA</b>", styles["Normal"])
+    emissao = datetime.now(ZoneInfo("America/Manaus")).strftime("%d/%m/%Y %H:%M")
+
+    header = Table(
+        [[logo_img, Paragraph(f"<b>SUPERMERCADO SUPER NOVA CIDADE</b><br/>ChatControl • {titulo_relatorio}<br/><font size=8>{subtitulo}</font>", styles["Normal"]), Paragraph(f"<b>Emissão:</b> {emissao}<br/><b>Registros:</b> {len(df_dados)}", styles["Normal"])]],
+        colWidths=[75, 535, 182],
+    )
+    header.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("GRID", (0, 0), (-1, -1), 0.5, colors.grey), ("BACKGROUND", (0, 0), (-1, -1), colors.lightgrey)]))
+    story.append(header)
+    story.append(Spacer(1, 12))
+
+    if df_dados.empty:
+        story.append(Paragraph("Nenhum registro encontrado para os filtros solicitados.", styles["Normal"]))
+    else:
+        df_pdf = df_dados.iloc[:, :9].head(150)
+        col_w = 792.0 / max(len(df_pdf.columns), 1)
+        tabela_rows = [[Paragraph(str(c), style_head) for c in df_pdf.columns]]
+        for _, row in df_pdf.iterrows():
+            tabela_rows.append([Paragraph(str(val if pd.notna(val) else "-"), style_cell) for val in row])
+
+        tbl = Table(tabela_rows, colWidths=[col_w] * len(df_pdf.columns))
+        tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1B5E20")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F4F6F8")]),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ]))
+        story.append(tbl)
+
+    if resumo_rodape:
+        story.append(Spacer(1, 10))
+        foot = Table([[resumo_rodape]], colWidths=[792])
+        foot.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#1A202C")),
+            ("TEXTCOLOR", (0, 0), (-1, -1), colors.whitesmoke),
+            ("ALIGN", (0, 0), (-1, -1), "RIGHT"),
+            ("FONTNAME", (0, 0), (-1, -1), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ]))
+        story.append(foot)
+
+    doc.build(story, onFirstPage=desenhar_fundo_pdf, onLaterPages=desenhar_fundo_pdf)
+    buffer.seek(0)
+    return buffer.getvalue()
+
+
+def _cc_processar_comando(prompt: str) -> dict:
+    texto = prompt.strip()
+    texto_lower = texto.lower()
+    ts_str = datetime.now(ZoneInfo("America/Manaus")).strftime("%Y%m%d_%H%M")
+
+    conn, _ = get_db_connection()
+    try:
+        df_bonf = pd.read_sql_query("SELECT id, numero_nota, loja, data_entrada, valor_bonificacao, status, produto_hortifruti, tipo_bonificacao FROM bonificacoes ORDER BY id DESC", conn)
+        df_baixas = pd.read_sql_query("SELECT id, loja_baixa, data_baixa, ref_bon_transferen, nf_baixa, nf_b_entrada, produto_hortifruti, quantidade_kg_cx, valor_total_avaria, saldo_restante_nota, saldo_total_disponivel FROM baixas_avarias ORDER BY id DESC", conn)
+        df_rom = pd.read_sql_query("""
+            SELECT r.id, r.numero_romaneio, r.loja, r.data_recebimento, r.fornecedor, r.conferente, r.tipo_operacao, r.status_nota,
+                   COALESCE(SUM(i.valor_total), 0) AS valor_total_romaneio, COUNT(i.id) AS qtd_itens
+            FROM romaneios r
+            LEFT JOIN romaneio_itens i ON i.romaneio_id = r.id
+            GROUP BY r.id, r.numero_romaneio, r.loja, r.data_recebimento, r.fornecedor, r.conferente, r.tipo_operacao, r.status_nota
+            ORDER BY r.id DESC
+        """, conn)
+    finally:
+        conn.close()
+
+    lojas_existentes = sorted(list(
+        set(df_bonf["loja"].dropna().astype(str))
+        | set(df_baixas["loja_baixa"].dropna().astype(str))
+        | set(df_rom["loja"].dropna().astype(str))
+    ))
+    loja_filtro = _cc_detectar_loja(texto_lower, lojas_existentes)
+
+    # 1. BAIXAS DE AVARIAS
+    if any(k in texto_lower for k in ["avaria", "avarias", "baixa", "baixas", "perda", "perdas"]):
+        df_f = df_baixas.copy()
+        if loja_filtro and not df_f.empty:
+            df_f = df_f[df_f["loja_baixa"].str.lower() == loja_filtro.lower()]
+        df_f, lbl_periodo = _cc_filtrar_periodo(df_f, "data_baixa", texto_lower)
+
+        tot_avaria = float(df_f["valor_total_avaria"].sum()) if not df_f.empty else 0.0
+        tot_qtd = float(df_f["quantidade_kg_cx"].sum()) if not df_f.empty else 0.0
+        escopo = f"**{loja_filtro}**" if loja_filtro else "**Todas as Lojas**"
+
+        resposta = (
+            f"### 📉 Relatório de Baixas de Avarias\n"
+            f"- **Escopo:** {escopo} | **Período:** {lbl_periodo}\n"
+            f"- **Registros encontrados:** {len(df_f)}\n"
+            f"- **Volume total baixado:** {fmt_ptbr(tot_qtd, 3)} kg/cx\n"
+            f"- **Valor total compensado:** **R$ {fmt_ptbr(tot_avaria, 2)}**\n\n"
+            f"Os arquivos em **PDF** e **Excel** estão prontos para download abaixo."
+        )
+        pdf_bytes = gerar_pdf_baixas(df_f).getvalue()
+        plan_bytes, plan_ext, plan_mime = _cc_gerar_excel_bytes({"Baixas_Avarias": df_f})
+        return {
+            "role": "assistant",
+            "content": resposta,
+            "df_preview": df_f[["loja_baixa", "data_baixa", "nf_b_entrada", "produto_hortifruti", "quantidade_kg_cx", "valor_total_avaria"]].head(15) if not df_f.empty else None,
+            "files": [
+                {"label": "📥 Baixar PDF - Baixas de Avarias", "data": pdf_bytes, "file_name": f"ChatControl_Baixas_Avarias_{ts_str}.pdf", "mime": "application/pdf"},
+                {"label": f"📊 Baixar Planilha (.{plan_ext})", "data": plan_bytes, "file_name": f"ChatControl_Baixas_Avarias_{ts_str}.{plan_ext}", "mime": plan_mime},
+            ],
+        }
+
+    # 2. BONIFICAÇÕES E SALDOS
+    if any(k in texto_lower for k in ["bonifica", "saldo", "nota", "transferência", "transferencia"]):
+        df_f = df_bonf.copy()
+        if loja_filtro and not df_f.empty:
+            df_f = df_f[df_f["loja"].str.lower() == loja_filtro.lower()]
+        if "disponível" in texto_lower or "disponivel" in texto_lower or "saldo" in texto_lower:
+            df_f = df_f[df_f["status"].isin(["Disponível", "Parcialmente Utilizada"])]
+        df_f, lbl_periodo = _cc_filtrar_periodo(df_f, "data_entrada", texto_lower)
+
+        tot_bonf = float(df_f["valor_bonificacao"].sum()) if not df_f.empty else 0.0
+        escopo = f"**{loja_filtro}**" if loja_filtro else "**Todas as Lojas**"
+
+        resposta = (
+            f"### 🎁 Controle de Bonificações\n"
+            f"- **Escopo:** {escopo} | **Período:** {lbl_periodo}\n"
+            f"- **Notas listadas:** {len(df_f)}\n"
+            f"- **Valor total bonificado/transferido:** **R$ {fmt_ptbr(tot_bonf, 2)}**\n\n"
+            f"Arquivos gerados e disponíveis abaixo."
+        )
+        pdf_bytes = gerar_pdf_bonificacoes(df_f).getvalue()
+        plan_bytes, plan_ext, plan_mime = _cc_gerar_excel_bytes({"Bonificacoes": df_f})
+        return {
+            "role": "assistant",
+            "content": resposta,
+            "df_preview": df_f[["numero_nota", "tipo_bonificacao", "loja", "data_entrada", "valor_bonificacao", "status", "produto_hortifruti"]].head(15) if not df_f.empty else None,
+            "files": [
+                {"label": "📥 Baixar PDF - Bonificações", "data": pdf_bytes, "file_name": f"ChatControl_Bonificacoes_{ts_str}.pdf", "mime": "application/pdf"},
+                {"label": f"📊 Baixar Planilha (.{plan_ext})", "data": plan_bytes, "file_name": f"ChatControl_Bonificacoes_{ts_str}.{plan_ext}", "mime": plan_mime},
+            ],
+        }
+
+    # 3. ROMANEIOS DE RECEBIMENTO
+    if any(k in texto_lower for k in ["romaneio", "romaneios", "recebimento", "fornecedor", "compra"]):
+        df_f = df_rom.copy()
+        if loja_filtro and not df_f.empty:
+            df_f = df_f[df_f["loja"].str.lower() == loja_filtro.lower()]
+        df_f, lbl_periodo = _cc_filtrar_periodo(df_f, "data_recebimento", texto_lower)
+
+        tot_rom = float(df_f["valor_total_romaneio"].sum()) if not df_f.empty else 0.0
+        escopo = f"**{loja_filtro}**" if loja_filtro else "**Todas as Lojas**"
+
+        resposta = (
+            f"### 📋 Relatório de Romaneios de Recebimento\n"
+            f"- **Escopo:** {escopo} | **Período:** {lbl_periodo}\n"
+            f"- **Total de romaneios:** {len(df_f)}\n"
+            f"- **Valor financeiro total:** **R$ {fmt_ptbr(tot_rom, 2)}**\n\n"
+            f"Baixe o consolidado em **PDF** ou **Excel** abaixo."
+        )
+        df_exibir = df_f[["numero_romaneio", "loja", "data_recebimento", "fornecedor", "conferente", "tipo_operacao", "qtd_itens", "valor_total_romaneio"]].copy()
+        df_exibir.columns = ["Romaneio", "Loja", "Data", "Fornecedor", "Conferente", "Operação", "Itens", "Total (R$)"]
+        pdf_bytes = _cc_gerar_pdf_dinamico(
+            "Relatório Consolidado de Romaneios",
+            f"Escopo: {loja_filtro or 'Todas as Lojas'} | Período: {lbl_periodo}",
+            df_exibir,
+            f"TOTAL GERAL DOS ROMANEIOS: R$ {fmt_ptbr(tot_rom, 2)}",
+        )
+        plan_bytes, plan_ext, plan_mime = _cc_gerar_excel_bytes({"Romaneios": df_exibir})
+        return {
+            "role": "assistant",
+            "content": resposta,
+            "df_preview": df_exibir.head(15) if not df_exibir.empty else None,
+            "files": [
+                {"label": "📥 Baixar PDF - Romaneios", "data": pdf_bytes, "file_name": f"ChatControl_Romaneios_{ts_str}.pdf", "mime": "application/pdf"},
+                {"label": f"📊 Baixar Planilha (.{plan_ext})", "data": plan_bytes, "file_name": f"ChatControl_Romaneios_{ts_str}.{plan_ext}", "mime": plan_mime},
+            ],
+        }
+
+    # 4. RESUMO EXECUTIVO GERAL / BI
+    df_b_sub = df_bonf.copy()
+    df_bx_sub = df_baixas.copy()
+    if loja_filtro:
+        if not df_b_sub.empty:
+            df_b_sub = df_b_sub[df_b_sub["loja"].str.lower() == loja_filtro.lower()]
+        if not df_bx_sub.empty:
+            df_bx_sub = df_bx_sub[df_bx_sub["loja_baixa"].str.lower() == loja_filtro.lower()]
+
+    df_b_sub, lbl_periodo = _cc_filtrar_periodo(df_b_sub, "data_entrada", texto_lower)
+    df_bx_sub, _ = _cc_filtrar_periodo(df_bx_sub, "data_baixa", texto_lower)
+
+    v_tot_bonf = float(df_b_sub[df_b_sub.get("tipo_bonificacao", "Bonificação") == "Bonificação"]["valor_bonificacao"].sum()) if not df_b_sub.empty else 0.0
+    v_tot_transf = float(df_b_sub[df_b_sub.get("tipo_bonificacao", "Bonificação") == "Transferência de Bonificação"]["valor_bonificacao"].sum()) if not df_b_sub.empty else 0.0
+    v_tot_entradas = float(df_b_sub["valor_bonificacao"].sum()) if not df_b_sub.empty else 0.0
+    v_tot_avarias = float(df_bx_sub["valor_total_avaria"].sum()) if not df_bx_sub.empty else 0.0
+    taxa_cobertura = float((v_tot_avarias / v_tot_entradas * 100)) if v_tot_entradas > 0 else 0.0
+    saldo_restante = float(max(0.0, v_tot_entradas - v_tot_avarias))
+
+    metrics_dict = {
+        "tot_bonf": v_tot_bonf,
+        "tot_transf": v_tot_transf,
+        "tot_avaria": v_tot_avarias,
+        "taxa_cobertura": taxa_cobertura,
+        "saldo_restante": saldo_restante,
+    }
+    escopo = f"**{loja_filtro}**" if loja_filtro else "**Todas as Lojas (Rede Super Nova Cidade)**"
+    resposta = (
+        f"### 🏆 Resumo Executivo Gerencial — HortiControl\n"
+        f"- **Escopo:** {escopo} | **Período:** {lbl_periodo}\n"
+        f"- **1. Entradas Bonificadas:** R$ {fmt_ptbr(v_tot_bonf, 2)}\n"
+        f"- **2. Transferências:** R$ {fmt_ptbr(v_tot_transf, 2)}\n"
+        f"- **3. Perdas Evitadas (Avarias Cobertas):** **R$ {fmt_ptbr(v_tot_avarias, 2)}**\n"
+        f"- **4. Taxa de Cobertura:** {fmt_ptbr(taxa_cobertura, 2)}%\n"
+        f"- **5. Saldo Remanescente:** **R$ {fmt_ptbr(saldo_restante, 2)}**\n\n"
+        f"O **PDF Executivo** e a **Planilha Completa (.xlsx)** estão prontos para download abaixo."
+    )
+    pdf_bi_bytes = gerar_pdf_relatorio_gerencial_bi(metrics_dict, df_b_sub, df_bx_sub).getvalue()
+    plan_bi_bytes, plan_bi_ext, plan_bi_mime = _cc_gerar_excel_bytes({
+        "Resumo_KPIs": pd.DataFrame([metrics_dict]),
+        "Bonificacoes": df_b_sub,
+        "Baixas_Avarias": df_bx_sub,
+        "Romaneios": df_rom,
+    })
+    return {
+        "role": "assistant",
+        "content": resposta,
+        "df_preview": None,
+        "files": [
+            {"label": "📥 Baixar PDF Executivo (BI)", "data": pdf_bi_bytes, "file_name": f"ChatControl_Relatorio_Executivo_{ts_str}.pdf", "mime": "application/pdf"},
+            {"label": f"📊 Baixar Planilha Completa (.{plan_bi_ext})", "data": plan_bi_bytes, "file_name": f"ChatControl_Dados_Completos_{ts_str}.{plan_bi_ext}", "mime": plan_bi_mime},
+        ],
+    }
+
+
+def _cc_buscar_mascote():
+    for candidato in [
+        "mascote_chatcontrol.png",
+        "mascote_chatcontrol.png.png",
+        "mascote_chatcontrol.jpg",
+        "mascote_chatcontrol.jpeg",
+    ]:
+        if os.path.exists(candidato) and os.path.isfile(candidato):
+            return candidato
+    if os.path.exists("."):
+        for arq in os.listdir("."):
+            if arq.lower().startswith("mascote_chatcontrol") and os.path.isfile(arq):
+                return arq
+    return None
+
+
+def _cc_mascote_b64():
+    caminho = _cc_buscar_mascote()
+    if not caminho:
+        return "", "image/png"
+    return obter_arquivo_b64_e_mime(caminho)
+
+
+def render_chat_control():
+    b64_m, mime_m = _cc_mascote_b64()
+    mascote_path = _cc_buscar_mascote()
+    avatar_cc = mascote_path if mascote_path else "🍏"
+
+    if b64_m:
+        st.markdown(
+            f"""
+            <div style="display:flex; align-items:center; gap:14px; margin-bottom:8px;">
+                <img src="data:{mime_m};base64,{b64_m}"
+                     style="width:58px; height:58px; border-radius:50%; object-fit:cover;
+                            border:2px solid #4CAF50; box-shadow:0 4px 12px rgba(0,0,0,0.45);" />
+                <div>
+                    <h3 style="margin:0; padding:0;">ChatControl — Assistente Inteligente de Logística</h3>
+                    <span style="font-size:13px; opacity:0.85;">
+                        Solicite relatórios gerenciais, saldos de bonificação, baixas de avarias ou romaneios por loja e período.
+                    </span>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown("### 🍏 ChatControl — Assistente Inteligente de Logística")
+        st.caption("Solicite relatórios gerenciais, saldos de bonificação, baixas de avarias ou romaneios por loja e período.")
+
+    if "chatcontrol_mensagens" not in st.session_state:
+        st.session_state["chatcontrol_mensagens"] = [
+            {
+                "role": "assistant",
+                "content": (
+                    "Olá! Sou o **ChatControl** do HortiControl. Posso consultar o banco de dados em tempo real e gerar relatórios prontos para download em **PDF** e **Excel**.\n\n"
+                    "**Exemplos do que você pode pedir:**\n"
+                    "- *\"Gerar relatório executivo geral\"*\n"
+                    "- *\"Relatório de baixas de avarias da Loja 04 Manoa nos últimos 30 dias\"*\n"
+                    "- *\"Mostrar saldo disponível de bonificações\"*\n"
+                    "- *\"Romaneios recebidos hoje\"*"
+                ),
+                "df_preview": None,
+                "files": [],
+            }
+        ]
+
+    col_at1, col_at2, col_at3, col_at4 = st.columns(4)
+    atalho_prompt = None
+    if col_at1.button("📊 Resumo Executivo", use_container_width=True, key="cc_btn_exec"):
+        atalho_prompt = "Gerar relatório executivo geral"
+    if col_at2.button("🎁 Saldos Bonificação", use_container_width=True, key="cc_btn_bonf"):
+        atalho_prompt = "Mostrar saldo disponível de bonificações"
+    if col_at3.button("📉 Baixas de Avarias", use_container_width=True, key="cc_btn_avaria"):
+        atalho_prompt = "Relatório de baixas de avarias"
+    if col_at4.button("🗑️ Limpar Chat", use_container_width=True, key="cc_btn_limpar"):
+        st.session_state["chatcontrol_mensagens"] = st.session_state["chatcontrol_mensagens"][:1]
+        st.rerun()
+
+    st.markdown("---")
+
+    box_msgs = st.container(height=360)
+    with box_msgs:
+        for idx_msg, msg in enumerate(st.session_state["chatcontrol_mensagens"]):
+            av = avatar_cc if msg["role"] == "assistant" else None
+            with st.chat_message(msg["role"], avatar=av):
+                st.markdown(msg["content"])
+                if msg.get("df_preview") is not None and not msg["df_preview"].empty:
+                    st.dataframe(msg["df_preview"], use_container_width=True, hide_index=True)
+                arquivos = msg.get("files") or []
+                if arquivos:
+                    cols_dl = st.columns(len(arquivos))
+                    for idx_f, arq in enumerate(arquivos):
+                        with cols_dl[idx_f]:
+                            st.download_button(
+                                label=arq["label"],
+                                data=arq["data"],
+                                file_name=arq["file_name"],
+                                mime=arq["mime"],
+                                type="primary" if idx_f == 0 else "secondary",
+                                key=f"cc_dl_{idx_msg}_{idx_f}",
+                                use_container_width=True,
+                            )
+
+    prompt_usuario = st.chat_input("Digite sua solicitação para o ChatControl (ex: Relatório de avarias Loja 02)...")
+    comando_final = atalho_prompt or prompt_usuario
+
+    if comando_final:
+        st.session_state["chatcontrol_mensagens"].append({
+            "role": "user",
+            "content": comando_final,
+            "df_preview": None,
+            "files": [],
+        })
+        with st.spinner("ChatControl consultando dados e gerando arquivos..."):
+            resposta_bot = _cc_processar_comando(comando_final)
+        st.session_state["chatcontrol_mensagens"].append(resposta_bot)
+        st.rerun()
+
+
+@st.dialog("🍏 ChatControl — Assistente Inteligente de Logística", width="large")
+def _abrir_modal_chatcontrol():
+    render_chat_control()
+
+
+def render_widget_flutuante_chatcontrol():
+    """Renderiza o botão flutuante discreto do ChatControl acima da barra inferior."""
+    b64_m, mime_m = _cc_mascote_b64()
+    icone_url = f"data:{mime_m};base64,{b64_m}" if b64_m else ""
+
+    if icone_url:
+        st.markdown(
+            f"""
+            <style>
+            div.st-key-btn_flutuante_chatcontrol {{
+                position: fixed !important;
+                bottom: 84px !important;
+                right: 20px !important;
+                left: auto !important;
+                z-index: 2147483647 !important;
+                width: auto !important;
+            }}
+            div.st-key-btn_flutuante_chatcontrol button {{
+                display: flex !important;
+                align-items: center !important;
+                justify-content: center !important;
+                width: 60px !important;
+                height: 60px !important;
+                min-height: 60px !important;
+                padding: 0 !important;
+                border-radius: 50% !important;
+                border: 2px solid #4CAF50 !important;
+                background-color: #0E140C !important;
+                background-image: url("{icone_url}") !important;
+                background-size: cover !important;
+                background-repeat: no-repeat !important;
+                background-position: center !important;
+                box-shadow: 0 6px 18px rgba(0, 0, 0, 0.7) !important;
+                transition: transform 0.2s ease !important;
+                overflow: hidden !important;
+                position: relative !important;
+                z-index: 2147483647 !important;
+            }}
+            div.st-key-btn_flutuante_chatcontrol button:hover {{
+                transform: scale(1.07) !important;
+            }}
+            div.st-key-btn_flutuante_chatcontrol button::before,
+            div.st-key-btn_flutuante_chatcontrol button::after,
+            div.st-key-btn_flutuante_chatcontrol::before,
+            div.st-key-btn_flutuante_chatcontrol::after {{
+                display: none !important;
+                content: none !important;
+            }}
+            div.st-key-btn_flutuante_chatcontrol button p,
+            div.st-key-btn_flutuante_chatcontrol button span {{
+                display: none !important;
+                font-size: 0 !important;
+                color: transparent !important;
+                background: transparent !important;
+            }}
+            </style>
+            """,
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            """
+            <style>
+            div.st-key-btn_flutuante_chatcontrol {
+                position: fixed !important;
+                bottom: 84px !important;
+                right: 20px !important;
+                left: auto !important;
+                z-index: 2147483647 !important;
+                width: auto !important;
+            }
+            div.st-key-btn_flutuante_chatcontrol button {
+                border-radius: 50% !important;
+                width: 56px !important;
+                height: 56px !important;
+                min-height: 56px !important;
+                padding: 0 !important;
+                border: 2px solid #4CAF50 !important;
+                background-color: #1B5E20 !important;
+                color: #FFFFFF !important;
+                font-weight: 700 !important;
+                box-shadow: 0 6px 18px rgba(0, 0, 0, 0.7) !important;
+                position: relative !important;
+                z-index: 2147483647 !important;
+            }
+            </style>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    if st.button("CC", key="btn_flutuante_chatcontrol", help="Abrir ChatControl"):
+        _abrir_modal_chatcontrol()
+
+
 def obter_css_fundo(tema_selecionado, custom_b64=""):
     if tema_selecionado == "Fundo Branco":
         return """
@@ -2261,27 +3510,35 @@ if st.session_state["usuario_logado"] is None:
                 logo_display = nome
                 break
             
-    col_vazia_esq, col_central, col_vazia_dir = st.columns([0.1, 3.8, 0.1])
-    with col_central:
-        if logo_display:
-            logo_b64_transp = obter_logo_transparente_b64(logo_display)
-            if logo_b64_transp:
+    if logo_display:
+        logo_b64_transp = obter_logo_transparente_b64(logo_display)
+        if logo_b64_transp:
+            st.markdown(
+                f"""
+                <div style="width: 100%; display: flex; justify-content: center; align-items: center; margin: 4px auto 18px auto; padding: 0; text-align: center;">
+                    <img src="data:image/png;base64,{logo_b64_transp}" 
+                         style="display: block; margin: 0 auto; max-height: 200px; max-width: 72vw; width: auto; height: auto;
+                                filter: drop-shadow(0px 12px 22px rgba(0,0,0,0.85)) 
+                                        drop-shadow(0px 4px 10px rgba(0,200,0,0.35));" />
+                </div>
+                """,
+                unsafe_allow_html=True
+            )
+        else:
+            b64_raw_lg, mime_raw_lg = obter_arquivo_b64_e_mime(logo_display)
+            if b64_raw_lg:
                 st.markdown(
                     f"""
-                    <div style="text-align: center; margin-bottom: 20px;">
-                        <img src="data:image/png;base64,{logo_b64_transp}" 
-                             style="max-height: 220px; width: auto; 
-                                    filter: drop-shadow(0px 15px 25px rgba(0,0,0,0.85)) 
-                                            drop-shadow(0px 5px 10px rgba(0,200,0,0.35)) 
-                                            contrast(1.15) saturate(1.1);
-                                    transform: perspective(600px) rotateX(4deg);
-                                    transition: transform 0.3s ease;" />
+                    <div style="width: 100%; display: flex; justify-content: center; align-items: center; margin: 4px auto 18px auto;">
+                        <img src="data:{mime_raw_lg};base64,{b64_raw_lg}"
+                             style="display: block; margin: 0 auto; width: 190px; max-width: 70vw; border-radius: 28px;" />
                     </div>
                     """,
                     unsafe_allow_html=True
                 )
-            else:
-                st.image(logo_display, width=220)
+
+    col_vazia_esq, col_central, col_vazia_dir = st.columns([0.1, 3.8, 0.1])
+    with col_central:
                 
         st.markdown("<h2 style='text-align: center; color: white;'>HortiControl - Sistema de Recebimento Hortifrúti</h2>", unsafe_allow_html=True)
             
@@ -2300,13 +3557,18 @@ if st.session_state["usuario_logado"] is None:
                 else:
                     with spinner_supernova("Validando acesso no Supernova..."):
                         usuario = fazer_login(login_input, senha_input)
-                        if usuario:
+                        if usuario and str(usuario[2]).strip().lower() == "conferente" and not str(usuario[7] or "").strip():
+                            st.error("Este conferente ainda não possui uma loja de atuação cadastrada. Solicite ao administrador que atualize seu cadastro.")
+                        elif usuario and str(usuario[2]).strip().lower() == "conferente" and str(usuario[7]).strip().upper() != loja_login_sel.strip().upper():
+                            st.error(f"Acesso bloqueado: este usuário está vinculado à {usuario[7]}. Se foi transferido, solicite a atualização do cadastro.")
+                        elif usuario:
                             st.session_state["usuario_logado"] = {
                                 "id": usuario[0],
                                 "nome": usuario[1],
                                 "perfil": usuario[2],
                                 "login": usuario[3],
-                                "loja_atual": loja_login_sel
+                                "loja_atual": loja_login_sel,
+                                "menus_permitidos": json.loads(usuario[8]) if usuario[8] else []
                             }
                             tema_usr_db = usuario[4] if usuario[4] else "Logomarca Oficial Supernova"
                             st.session_state["tema_bg_selecionado"] = tema_usr_db
@@ -2379,7 +3641,7 @@ else:
     _colunas_topo = st.columns([1.2, 1.2, 1.0] if is_admin else [1.2, 1.0], vertical_alignment="center")
     with _colunas_topo[0]:
         if st.button("🔄 Atualizar aplicativo", type="secondary", key="btn_atualizar_app_topo", use_container_width=True, help="Limpar caches, sincronizar e recarregar os dados"):
-            with spinner_supernova("Atualizando aplicativo e dados...", duracao_minima=0.5):
+            with spinner_supernova("Atualizando aplicativo e dados..."):
                 try:
                     st.cache_data.clear()
                 except Exception:
@@ -2514,6 +3776,7 @@ else:
                                     (nome_novo_wp.strip(), b64_new_bg)
                                 )
                                 conn_ins_w.commit()
+                                st.cache_data.clear()
                                 st.success(f"Wallpaper '{nome_novo_wp}' salvo com sucesso na galeria!")
                             except Exception:
                                 conn_ins_w.rollback()
@@ -2542,6 +3805,7 @@ else:
                                 (tema_val, notif_val, bg_b64_val, u_id)
                             )
                             conn_cfg.commit()
+                            st.cache_data.clear()
                             st.session_state["exibir_modal_config"] = False
                             st.success("Configurações salvas permanentemente com sucesso!")
                             st.rerun()
@@ -2551,27 +3815,51 @@ else:
                         finally:
                             conn_cfg.close()
 
+    MENU_PERMISSOES_DISPONIVEIS = {
+        "Romaneio de Recebimento - Hortifrúti": "📋 Romaneio de Recebimento",
+        "Troca por Troca de Avarias": "🔄 Troca por Troca de Avarias",
+        "Consultar Romaneios": "🗂️ Consultar Romaneios",
+        "Consultar Trocas": "🔁 Consultar Troca por Troca",
+        "Controle de Bonificação": "🎁 Controle de Bonificação",
+        "Controle de Baixa de Avarias": "📉 Baixa de Avarias",
+        "Relatórios & Gráficos": "📊 Relatórios & BI",
+        "Gerenciar Cadastros (Produtos)": "🛒 Cadastros",
+        "Gerenciar Usuários & Permissões": "👥 Usuários"
+    }
+
     if is_conferente:
         opcoes_menu_map = {
-            "📋 Romaneio de Recebimento": "Romaneio de Recebimento - Hortifrúti"
+            "📋 Romaneio de Recebimento": "Romaneio de Recebimento - Hortifrúti",
+            "🔄 Troca por Troca de Avarias": "Troca por Troca de Avarias",
+            "🔁 Consultar Troca por Troca": "Consultar Trocas"
         }
     elif is_auxiliar:
         opcoes_menu_map = {
             "📋 Romaneio de Recebimento": "Romaneio de Recebimento - Hortifrúti",
+            "🔄 Troca por Troca de Avarias": "Troca por Troca de Avarias",
             "🗂️ Consultar Romaneios": "Consultar Romaneios",
+            "🔁 Consultar Troca por Troca": "Consultar Trocas",
             "🎁 Controle de Bonificação": "Controle de Bonificação",
             "🛒 Cadastros": "Gerenciar Cadastros (Produtos)"
         }
     else:
         opcoes_menu_map = {
             "📋 Romaneio de Recebimento": "Romaneio de Recebimento - Hortifrúti",
+            "🔄 Troca por Troca de Avarias": "Troca por Troca de Avarias",
             "🗂️ Consultar Romaneios": "Consultar Romaneios",
+            "🔁 Consultar Troca por Troca": "Consultar Trocas",
             "🎁 Controle de Bonificação": "Controle de Bonificação",
             "📉 Baixa de Avarias": "Controle de Baixa de Avarias",
             "📊 Relatórios & BI": "Relatórios & Gráficos",
             "🛒 Cadastros": "Gerenciar Cadastros (Produtos)",
             "👥 Usuários": "Gerenciar Usuários & Permissões"
         }
+
+    _menus_user = user_info.get("menus_permitidos") or []
+    if str(user_info.get("login", "")).strip() != "908" and _menus_user:
+        opcoes_menu_map = {label: destino for label, destino in opcoes_menu_map.items() if destino in _menus_user}
+    if not opcoes_menu_map:
+        opcoes_menu_map = {"📋 Romaneio de Recebimento": "Romaneio de Recebimento - Hortifrúti"}
 
     menu_selecionado_label = st.radio(
         "Menu de Navegação Principal",
@@ -2585,10 +3873,327 @@ else:
         st.session_state["ultimo_menu_ativo"] = menu
     elif st.session_state["ultimo_menu_ativo"] != menu:
         st.session_state["ultimo_menu_ativo"] = menu
-        with spinner_supernova(f"Abrindo {menu_selecionado_label}...", duracao_minima=0.5):
-            pass
     st.markdown("---")
     
+
+    # ---------------------------------------------------------
+    # TROCA POR TROCA DE AVARIAS - FORMULÁRIO DIGITAL INDEPENDENTE
+    # ---------------------------------------------------------
+    def _canvas_assinatura_b64(canvas_obj):
+        if canvas_obj is None or getattr(canvas_obj, "image_data", None) is None:
+            return ""
+        arr = canvas_obj.image_data.astype("uint8")
+        # O canvas tem fundo branco; considera assinatura válida se houver pixels escuros.
+        if not (arr[:, :, :3] < 235).any():
+            return ""
+        imagem = Image.fromarray(arr)
+        buff = io.BytesIO()
+        imagem.save(buff, format="PNG")
+        return base64.b64encode(buff.getvalue()).decode("utf-8")
+
+    def _pdf_termo_troca(dados, itens, assinatura_resp_b64, assinatura_forn_b64):
+        buff = io.BytesIO()
+        doc = SimpleDocTemplate(buff, pagesize=letter, rightMargin=34, leftMargin=34, topMargin=28, bottomMargin=28)
+        styles = getSampleStyleSheet()
+        story = []
+        _logo_pdf_troca = buscar_caminho_logo()
+        if _logo_pdf_troca and os.path.exists(_logo_pdf_troca):
+            try:
+                story.append(RLImage(_logo_pdf_troca, width=85, height=42))
+                story.append(Spacer(1, 4))
+            except Exception:
+                pass
+        story += [
+            Paragraph("<b>SUPER NOVA CIDADE</b>", styles["Title"]),
+            Paragraph("CNPJ: 34.551.382/0002-44", styles["Normal"]),
+            Spacer(1, 8),
+            Paragraph("<b>TERMO DE FORMALIZAÇÃO DE TROCA POR AVARIA</b>", styles["Heading2"]),
+            Spacer(1, 10),
+            Paragraph(f"<b>Data da Operação:</b> {dados['data']} &nbsp;&nbsp; <b>Número do Controle:</b> {dados['numero']}", styles["Normal"]),
+            Paragraph(f"<b>Setor / Loja:</b> {dados['setor']} &nbsp;&nbsp; <b>Fornecedor:</b> {dados['fornecedor']}", styles["Normal"]),
+            Spacer(1, 10),
+            Paragraph("Pelo presente instrumento, as partes formalizam a substituição de produtos identificados com avarias, conforme listagem detalhada abaixo:", styles["Normal"]),
+            Spacer(1, 8),
+            Paragraph("<b>PRODUTOS TROCADOS</b>", styles["Heading3"])
+        ]
+        tabela_dados = [["CÓDIGO", "DESCRIÇÃO DO PRODUTO", "QUANTIDADE", "UNIDADE"]]
+        for it in itens:
+            tabela_dados.append([it.get("codigo", "") or "-", it["descricao"], f"{it['quantidade']:g}", it["unidade"]])
+        tabela = Table(tabela_dados, colWidths=[90, 260, 85, 70], repeatRows=1)
+        tabela.setStyle(TableStyle([
+            ("GRID", (0,0), (-1,-1), 0.5, colors.grey),
+            ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#E8F0E8")),
+            ("FONTNAME", (0,0), (-1,0), "Helvetica-Bold"),
+            ("FONTSIZE", (0,0), (-1,-1), 8),
+            ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
+            ("TOPPADDING", (0,0), (-1,-1), 6),
+            ("BOTTOMPADDING", (0,0), (-1,-1), 6)
+        ]))
+        story += [tabela, Spacer(1, 12), Paragraph("<b>OBSERVAÇÕES</b>", styles["Normal"]),
+                  Paragraph((dados.get("observacoes") or "—").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"), styles["Normal"]),
+                  Spacer(1, 18)]
+        def assinatura_img(b64):
+            try:
+                raw = base64.b64decode(b64)
+                im = RLImage(io.BytesIO(raw), width=190, height=65)
+                im._restrictSize(190, 65)
+                return im
+            except Exception:
+                return ""
+        sig_resp = assinatura_img(assinatura_resp_b64)
+        sig_forn = assinatura_img(assinatura_forn_b64)
+        assinaturas = Table([
+            [sig_forn, sig_resp],
+            ["________________________________", "________________________________"],
+            ["REPRESENTANTE DO FORNECEDOR", "RESPONSÁVEL PELA AVARIA"]
+        ], colWidths=[270, 270], rowHeights=[70, 20, 25])
+        assinaturas.setStyle(TableStyle([
+            ("ALIGN", (0,0), (-1,-1), "CENTER"),
+            ("VALIGN", (0,0), (-1,-1), "BOTTOM"),
+            ("FONTSIZE", (0,0), (-1,-1), 8),
+            ("TOPPADDING", (0,0), (-1,-1), 4)
+        ]))
+        story += [assinaturas, Spacer(1, 14),
+                  Paragraph("Este documento serve como comprovante de movimentação de estoque para fins de conferência e prestação de contas.", styles["Normal"])]
+        doc.build(story)
+        buff.seek(0)
+        return buff.getvalue()
+
+    if menu == "Troca por Troca de Avarias":
+        _logo_troca = buscar_caminho_logo()
+        _lc, _tc = st.columns([0.12, 3.88], vertical_alignment="center")
+        with _lc:
+            if _logo_troca and os.path.exists(_logo_troca): st.image(_logo_troca, width=48)
+            else: st.markdown("🔄")
+        with _tc: st.title("Troca por Troca de Avarias")
+        st.caption("Registre a troca e acompanhe o status até a substituição ser concluída.")
+        if "troca_itens_digitais" not in st.session_state: st.session_state["troca_itens_digitais"] = []
+        if "troca_form_suffix" not in st.session_state: st.session_state["troca_form_suffix"] = 0
+        sufixo_troca = st.session_state["troca_form_suffix"]
+        _date_key_t = f"troca_data_text_{sufixo_troca}"
+        if _date_key_t not in st.session_state: st.session_state[_date_key_t] = datetime.now(ZoneInfo("America/Manaus")).strftime("%d/%m/%Y")
+        def _formatar_data_troca():
+            st.session_state[_date_key_t] = _aplicar_mascara_data_str(st.session_state.get(_date_key_t, ""))
+        st.text_input("Data da Operação (DD/MM/AAAA)", key=_date_key_t, max_chars=10, placeholder="DD/MM/AAAA", on_change=_formatar_data_troca)
+        try: data_troca = datetime.strptime(st.session_state[_date_key_t], "%d/%m/%Y").date()
+        except Exception: data_troca = None
+        numero_troca = st.text_input("Número do Controle", value=f"AV-{datetime.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}", key=f"troca_num_{sufixo_troca}")
+        setor_troca = st.text_input("Setor / Loja", value=str(loja_atual_usuario or ""), key=f"troca_setor_{sufixo_troca}")
+
+        _forns_t = carregar_fornecedores_cached()
+        _kf = f"troca_forn_sel_{sufixo_troca}"; _kfc = f"troca_forn_cod_{sufixo_troca}"
+        def _troca_forn_change():
+            _v = st.session_state.get(_kf); st.session_state[_kfc] = str(_v[1] or "") if _v else ""
+        _forn_sel = st.selectbox(
+            "Pesquisar fornecedor (nome ou código)",
+            [None] + list(_forns_t),
+            format_func=lambda x: "Digite nome ou código para localizar..." if x is None else f"{x[0]} | {x[1] or ''}",
+            key=_kf, on_change=_troca_forn_change
+        )
+        if _kfc not in st.session_state: st.session_state[_kfc] = str(_forn_sel[1] or "") if _forn_sel else ""
+        # Nome e código ficam no próprio seletor; os valores seguem disponíveis para salvar.
+
+        st.markdown("### Produtos avariados para troca")
+        _prods_t = carregar_produtos_cached()
+        _kp=f"troca_prod_sel_{sufixo_troca}"; _kpc=f"troca_prod_cod_{sufixo_troca}"; _kpbar=f"troca_prod_bar_{sufixo_troca}"
+        def _troca_prod_change():
+            _v=st.session_state.get(_kp); st.session_state[_kpc]=str(_v[0] or "") if _v else ""; st.session_state[_kpbar]=str(_v[1] or "") if _v else ""
+        _troca_prod_col, _troca_scan_col = st.columns([5, 1], vertical_alignment="bottom")
+        with _troca_prod_col:
+            with st.form(key=f"troca_prod_search_form_{sufixo_troca}"):
+                _q_prod_t = st.text_input("Buscar produto por código ou descrição", key=f"troca_prod_search_{sufixo_troca}", placeholder="Digite código exato ou parte da descrição...")
+                _q_prod_t_btn = st.form_submit_button("🔎 Pesquisar")
+            if _q_prod_t_btn:
+                st.session_state[f"troca_prod_search_result_{sufixo_troca}"] = _q_prod_t.strip()
+            _query_t = str(st.session_state.get(f"troca_prod_search_result_{sufixo_troca}", "")).strip().lower()
+            _matches_t = []
+            if _query_t:
+                for _prod_t in _prods_t:
+                    _code_t = str(_prod_t[0] or "").strip().lower()
+                    _bar_t = str(_prod_t[1] or "").strip().lower()
+                    _desc_t = str(_prod_t[2] or "").strip().lower()
+                    if _query_t == _code_t or (_bar_t and _query_t == _bar_t) or _query_t in _desc_t:
+                        _matches_t.append(_prod_t)
+            if len(_matches_t) == 1:
+                st.session_state[_kp] = _matches_t[0]
+            elif _kp in st.session_state and st.session_state[_kp] not in _matches_t:
+                st.session_state[_kp] = None
+            if _matches_t:
+                _prod_sel=st.selectbox("Resultados encontrados", [None]+_matches_t,
+                    format_func=lambda x: "Selecione o produto..." if x is None else f"{x[2]} | Código: {x[0] or '—'} | Barras: {x[1] or '—'}",
+                    key=_kp,on_change=_troca_prod_change)
+            elif _query_t:
+                st.info("Nenhum produto encontrado. Código interno e código de barras são pesquisados por correspondência exata.")
+                _prod_sel=None
+            else:
+                st.caption("Digite a pesquisa e pressione Enter ou Pesquisar para listar os produtos.")
+                _prod_sel=None
+        with _troca_scan_col:
+            st.caption("Coletor")
+            def _troca_scanner_enter():
+                _vscan_t = str(st.session_state.get(f"troca_scanner_input_{sufixo_troca}", "")).strip()
+                if _vscan_t: st.session_state[f"troca_prod_search_result_{sufixo_troca}"] = _vscan_t
+            st.text_input("Código bipado", key=f"troca_scanner_input_{sufixo_troca}", placeholder="Bipe aqui", label_visibility="collapsed", on_change=_troca_scanner_enter)
+            _scan_value_t = st.session_state.get(f"troca_scanner_input_{sufixo_troca}", "").strip()
+            if _scan_value_t: st.caption("Código recebido; confira o resultado da pesquisa.")
+        if _kpc not in st.session_state: st.session_state[_kpc]=str(_prod_sel[0] or "") if _prod_sel else ""
+        if _kpbar not in st.session_state: st.session_state[_kpbar]=str(_prod_sel[1] or "") if _prod_sel else ""
+        # Código interno e barras são preenchidos a partir do produto selecionado,
+        # sem campos visuais redundantes.
+        _unit=str(_prod_sel[3] or "UN").upper() if _prod_sel else "UN"
+        _un=_unit
+        _qtd=st.number_input("Quantidade",min_value=0.001,value=1.0,step=1.0,key=f"troca_qtd_{sufixo_troca}")
+        if st.button("➕ Adicionar produto avariado",key=f"troca_add_{sufixo_troca}"):
+            if not _prod_sel: st.warning("Selecione um produto cadastrado.")
+            else:
+                st.session_state["troca_itens_digitais"].append({"codigo":str(_prod_sel[0] or ""),"codigo_barras":str(_prod_sel[1] or ""),"descricao":str(_prod_sel[2]),"quantidade":float(_qtd),"unidade":_un})
+                st.rerun()
+        if st.session_state["troca_itens_digitais"]:
+            st.dataframe(pd.DataFrame([{"Código":x["codigo"] or "—","Produto":x["descricao"],"Quantidade":x["quantidade"],"Unidade":x["unidade"]} for x in st.session_state["troca_itens_digitais"]]),use_container_width=True,hide_index=True)
+            _ri=st.selectbox("Produto para remover",range(len(st.session_state["troca_itens_digitais"])),format_func=lambda i:f"{i+1}. {st.session_state['troca_itens_digitais'][i]['descricao']}",key=f"troca_rem_sel_{sufixo_troca}")
+            if st.button("🗑️ Remover produto",key=f"troca_rem_{sufixo_troca}"): st.session_state["troca_itens_digitais"].pop(_ri); st.rerun()
+        _obs_t=st.text_area("Observações",key=f"troca_obs_{sufixo_troca}")
+        st.markdown("### Foto da operação")
+        _foto_operacao_t = st.file_uploader(
+            "Anexar foto da avaria / operação",
+            type=["jpg", "jpeg", "png"],
+            accept_multiple_files=False,
+            key=f"troca_foto_{sufixo_troca}"
+        )
+        if _foto_operacao_t:
+            st.image(_foto_operacao_t, caption="Foto anexada", use_container_width=True)
+        st.markdown("### Assinaturas digitais")
+        _as1,_as2=st.columns(2)
+        with _as1:
+            st.write("**Responsável pela avaria / Conferente**")
+            _sig_resp=st_canvas(stroke_width=3,stroke_color="#000000",background_color="#FFFFFF",height=120,width=280,drawing_mode="freedraw",return_image_data=True,key=f"troca_sig_resp_{sufixo_troca}")
+        with _as2:
+            st.write("**Representante do fornecedor**")
+            _sig_forn=st_canvas(stroke_width=3,stroke_color="#000000",background_color="#FFFFFF",height=120,width=280,drawing_mode="freedraw",return_image_data=True,key=f"troca_sig_forn_{sufixo_troca}")
+
+        if st.button("💾 Registrar Troca por Troca",type="primary",key=f"troca_salvar_{sufixo_troca}"):
+            _sig_r_b64=_canvas_assinatura_b64(_sig_resp); _sig_f_b64=_canvas_assinatura_b64(_sig_forn)
+            _forn=_forn_sel[0] if _forn_sel else ""; _cod_f=str(_forn_sel[1] or "") if _forn_sel else ""
+            if not numero_troca.strip(): st.error("Informe o número de controle.")
+            elif data_troca is None: st.error("Informe uma data válida no formato DD/MM/AAAA.")
+            elif not setor_troca.strip() or not _forn: st.error("Selecione o fornecedor cadastrado e informe o setor/loja.")
+            elif not st.session_state["troca_itens_digitais"]: st.error("Adicione pelo menos um produto.")
+            elif not _foto_operacao_t: st.error("Registre uma foto da operação.")
+            elif not _sig_r_b64 or not _sig_f_b64: st.error("As duas assinaturas são obrigatórias.")
+            else:
+                _foto_operacao_b64 = base64.b64encode(_foto_operacao_t.getvalue()).decode("utf-8")
+                _dados={"numero":numero_troca.strip(),"data":data_troca.strftime("%d/%m/%Y"),"setor":setor_troca.strip(),"fornecedor":_forn,"codigo_fornecedor":_cod_f,"observacoes":_obs_t,"foto_operacao_b64":_foto_operacao_b64}
+                _conn_t=None
+                try:
+                    _conn_t,_db_t=get_db_connection(); _cur_t=_conn_t.cursor()
+                    _sql_t="""INSERT INTO troca_avarias (numero_controle,data_operacao,setor_loja,fornecedor,codigo_fornecedor,conferente,observacoes,assinatura_responsavel_b64,assinatura_fornecedor_b64,status,numero_romaneio,foto_operacao_b64) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""" if _db_t=="postgres" else """INSERT INTO troca_avarias (numero_controle,data_operacao,setor_loja,fornecedor,codigo_fornecedor,conferente,observacoes,assinatura_responsavel_b64,assinatura_fornecedor_b64,status,numero_romaneio,foto_operacao_b64) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"""
+                    _vals=(_dados["numero"],_dados["data"],_dados["setor"],_forn,_cod_f,user_info["nome"],_obs_t,_sig_r_b64,_sig_f_b64,"Troca pendente","",_foto_operacao_b64)
+                    _cur_t.execute(_sql_t,_vals); _id_t=_cur_t.fetchone()[0] if _db_t=="postgres" else _cur_t.lastrowid
+                    _sql_hist_t="INSERT INTO troca_avarias_historico (troca_id,status_anterior,status_novo,alterado_por,observacao) VALUES (%s,%s,%s,%s,%s)" if _db_t=="postgres" else "INSERT INTO troca_avarias_historico (troca_id,status_anterior,status_novo,alterado_por,observacao) VALUES (?,?,?,?,?)"
+                    _cur_t.execute(_sql_hist_t,(_id_t,None,"Troca pendente",user_info["nome"],"Tratativa criada"))
+                    for _it in st.session_state["troca_itens_digitais"]:
+                        _sql_i="INSERT INTO troca_avarias_itens (troca_id,codigo_produto,descricao_produto,quantidade,unidade) VALUES (%s,%s,%s,%s,%s)" if _db_t=="postgres" else "INSERT INTO troca_avarias_itens (troca_id,codigo_produto,descricao_produto,quantidade,unidade) VALUES (?,?,?,?,?)"
+                        _cur_t.execute(_sql_i,(_id_t,_it["codigo"],_it["descricao"],_it["quantidade"],_it["unidade"]))
+                    _conn_t.commit(); _carregar_dados_bi_cached.clear()
+                    st.session_state["ultimo_pdf_troca_bytes"]=_pdf_termo_troca(_dados,st.session_state["troca_itens_digitais"],_sig_r_b64,_sig_f_b64)
+                    st.session_state["ultimo_num_troca"]=_dados["numero"]
+                    _itmsg="\n".join([f"• {it['descricao']} | cód. {it['codigo'] or 'N/A'} | {it['quantidade']:g} {it['unidade']}" for it in st.session_state["troca_itens_digitais"]])
+                    _msg=("🔄 NOVA TROCA POR AVARIA REGISTRADA\n"+f"Controle: {_dados['numero']}\nData: {_dados['data']}\nLoja: {_dados['setor']}\nFornecedor: {_forn} (cód. {_cod_f or 'N/A'})\nResponsável: {user_info['nome']}\nStatus: Troca pendente\nItens:\n"+_itmsg)
+                    _thread_ref=_dados["numero"]
+                    _thread_key="horticontrol-troca-"+re.sub(r"[^A-Za-z0-9_-]","-",_thread_ref)[:80]
+                    _chat_ok=enviar_notificacao_google_chat(_msg,thread_key=_thread_key)
+                    if st.session_state.get("notif_desktop_toggle",False): emitir_notificacao_desktop_web(titulo=f"🔄 Troca pendente {_dados['numero']}",mensagem=f"Fornecedor: {_forn} | Itens: {len(st.session_state['troca_itens_digitais'])}")
+                    st.session_state["troca_itens_digitais"]=[]; st.session_state["troca_form_suffix"]+=1
+                    if _chat_ok: st.success(f"Troca {_dados['numero']} registrada e notificada no Google Chat. Status: Troca pendente.")
+                    else: st.warning(f"Troca {_dados['numero']} registrada, mas o aviso no Google Chat não foi confirmado. Confira os Logs/Secrets.")
+                    st.rerun()
+                except Exception as _e_t:
+                    try: _conn_t.rollback()
+                    except Exception: pass
+                    st.error(f"Não foi possível registrar a troca: {_e_t}")
+                finally:
+                    try:
+                        if _conn_t: _conn_t.close()
+                    except Exception: pass
+        if "ultimo_pdf_troca_bytes" in st.session_state:
+            st.success(f"Termo **{st.session_state.get('ultimo_num_troca','')}** pronto para download.")
+            st.download_button("📥 Baixar Termo de Troca por Avaria (PDF)",data=st.session_state["ultimo_pdf_troca_bytes"],file_name=f"Termo_Troca_Avaria_{st.session_state.get('ultimo_num_troca','troca')}.pdf",mime="application/pdf",type="primary",key="download_termo_troca")
+
+    if menu == "Consultar Trocas":
+        st.title("🔁 Consulta de Troca por Troca")
+        st.caption("As trocas ficam organizadas por loja. Selecione a pasta da loja e depois o registro para consultar ou atualizar.")
+        _conn_c,_db_c=get_db_connection()
+        try:
+            _df_t=pd.read_sql_query("SELECT id,numero_controle,data_operacao,setor_loja,fornecedor,codigo_fornecedor,conferente,observacoes,status,foto_operacao_b64 FROM troca_avarias ORDER BY id DESC",_conn_c)
+        finally: _conn_c.close()
+        if _df_t.empty:
+            st.info("Ainda não há trocas registradas.")
+        else:
+            _df_t["status"]=_df_t["status"].fillna("Troca pendente").replace("","Troca pendente")
+            _df_t["setor_loja"]=_df_t["setor_loja"].fillna("Loja não informada").astype(str).str.strip().replace("","Loja não informada")
+            _lojas_t=sorted(_df_t["setor_loja"].unique().tolist(),key=lambda x:x.lower())
+            _loja_sel_t=st.selectbox("📁 Pasta da loja",_lojas_t,key="consulta_troca_pasta_loja")
+            _df_loja_t=_df_t[_df_t["setor_loja"]==_loja_sel_t].copy()
+            st.subheader(f"📂 {_loja_sel_t}")
+            _show_t=_df_loja_t.rename(columns={"numero_controle":"Nº Controle","data_operacao":"Data","setor_loja":"Loja","fornecedor":"Fornecedor","codigo_fornecedor":"Cód. Fornecedor","conferente":"Responsável","status":"Status"})
+            st.dataframe(_show_t[["Nº Controle","Data","Loja","Fornecedor","Cód. Fornecedor","Responsável","Status"]],use_container_width=True,hide_index=True)
+            _opts_t=[(int(r["id"]),f"Controle {r['numero_controle']} | {r['fornecedor']} | {r['data_operacao']} | {r['status']}") for _,r in _df_loja_t.iterrows()]
+            _sel_t=st.selectbox("Selecione uma troca dentro desta loja",_opts_t,format_func=lambda x:x[1],key="consulta_troca_individual")
+            if _sel_t:
+                _idc=_sel_t[0]; _rowc=_df_loja_t[_df_loja_t["id"]==_idc].iloc[0]
+                st.markdown(f"### Tratativa — Controle {_rowc['numero_controle']}")
+                st.write(f"**Loja:** {_rowc['setor_loja']}")
+                st.write(f"**Fornecedor:** {_rowc['fornecedor']} | **Código:** {_rowc['codigo_fornecedor'] or 'N/A'}")
+                st.write(f"**Responsável:** {_rowc['conferente']}")
+                st.write(f"**Observações:** {_rowc['observacoes'] or '—'}")
+                _foto_t_consulta = _rowc.get("foto_operacao_b64")
+                if _foto_t_consulta:
+                    try: st.image(base64.b64decode(_foto_t_consulta), caption="Foto registrada na operação", use_container_width=True)
+                    except Exception: st.warning("Não foi possível abrir a foto registrada.")
+                _conn_i,_=get_db_connection()
+                try:
+                    _q_i="SELECT codigo_produto,descricao_produto,quantidade,unidade FROM troca_avarias_itens WHERE troca_id = %s ORDER BY id" if _db_c=="postgres" else "SELECT codigo_produto,descricao_produto,quantidade,unidade FROM troca_avarias_itens WHERE troca_id = ? ORDER BY id"
+                    _df_i=pd.read_sql_query(_q_i,_conn_i,params=(_idc,))
+                finally: _conn_i.close()
+                if not _df_i.empty: st.dataframe(_df_i.rename(columns={"codigo_produto":"Código","descricao_produto":"Produto","quantidade":"Quantidade","unidade":"Unidade"}),use_container_width=True,hide_index=True)
+                _conn_h,_db_h=get_db_connection()
+                try:
+                    _q_h="SELECT status_anterior,status_novo,alterado_por,data_hora,observacao FROM troca_avarias_historico WHERE troca_id = %s ORDER BY id DESC" if _db_h=="postgres" else "SELECT status_anterior,status_novo,alterado_por,data_hora,observacao FROM troca_avarias_historico WHERE troca_id = ? ORDER BY id DESC"
+                    _df_h=pd.read_sql_query(_q_h,_conn_h,params=(int(_idc) if _db_h=="postgres" else _idc,))
+                finally: _conn_h.close()
+                st.markdown("#### Histórico da tratativa")
+                if not _df_h.empty:
+                    st.dataframe(_df_h.rename(columns={"status_anterior":"Status anterior","status_novo":"Status atualizado","alterado_por":"Alterado por","data_hora":"Data/Hora","observacao":"Observação"}),use_container_width=True,hide_index=True)
+                _statusopts=["Troca pendente","Troca realizada"]; _curstatus=str(_rowc["status"] or "Troca pendente")
+                _idxstatus=_statusopts.index(_curstatus) if _curstatus in _statusopts else 0
+                _newstatus=st.selectbox("Status atual no sistema da troca",_statusopts,index=_idxstatus,key=f"status_troca_{_idc}")
+                _obs_status=st.text_input("Observação da atualização (opcional)",key=f"obs_status_troca_{_idc}")
+                if st.button("💾 Salvar status da troca",key=f"salvar_status_troca_{_idc}"):
+                    if _newstatus==_curstatus:
+                        st.info("O status não foi alterado; nenhuma notificação foi enviada.")
+                    else:
+                        _conn_s,_db_s=get_db_connection()
+                        try:
+                            _cur_s=_conn_s.cursor()
+                            _cur_s.execute("UPDATE troca_avarias SET status = %s WHERE id = %s" if _db_s=="postgres" else "UPDATE troca_avarias SET status = ? WHERE id = ?",(_newstatus,int(_idc) if _db_s=="postgres" else _idc))
+                            _sql_h="INSERT INTO troca_avarias_historico (troca_id,status_anterior,status_novo,alterado_por,observacao) VALUES (%s,%s,%s,%s,%s)" if _db_s=="postgres" else "INSERT INTO troca_avarias_historico (troca_id,status_anterior,status_novo,alterado_por,observacao) VALUES (?,?,?,?,?)"
+                            _cur_s.execute(_sql_h,(_idc,_curstatus,_newstatus,user_info["nome"],_obs_status.strip()))
+                            _conn_s.commit()
+                            _thread_key="horticontrol-troca-"+re.sub(r"[^A-Za-z0-9_-]","-",str(_rowc["numero_controle"]))[:80]
+                            _msg_status=("🔁 ATUALIZAÇÃO DA TRATATIVA DE TROCA POR AVARIA\n"
+                                +f"Controle: {_rowc['numero_controle']}\nLoja: {_rowc['setor_loja']}\n"
+                                +f"Fornecedor: {_rowc['fornecedor']}\nStatus anterior: {_curstatus}\nNovo status: {_newstatus}\n"
+                                +f"Atualizado por: {user_info['nome']}\nObservação: {_obs_status.strip() or '—'}")
+                            _chat_status_ok=enviar_notificacao_google_chat(_msg_status,thread_key=_thread_key)
+                            if st.session_state.get("notif_desktop_toggle",False):
+                                emitir_notificacao_desktop_web(titulo=f"🔁 Status atualizado — {_rowc['numero_controle']}",mensagem=f"{_curstatus} → {_newstatus}")
+                            if _chat_status_ok: st.success("Status e histórico atualizados. Aviso enviado na conversa da tratativa no Google Chat.")
+                            else: st.warning("Status e histórico salvos, mas o Google Chat não confirmou o envio. Confira os Logs/Secrets.")
+                            st.rerun()
+                        except Exception as _e_s:
+                            _conn_s.rollback(); st.error(f"Erro ao atualizar status: {_e_s}")
+                        finally: _conn_s.close()
+
     if menu == "Romaneio de Recebimento - Hortifrúti":
         logo_path_header = buscar_caminho_logo()
         col_tit_logo, col_tit_txt = st.columns([0.1, 3.9], vertical_alignment="center")
@@ -2605,16 +4210,19 @@ else:
         k_suffix = st.session_state["form_key_suffix"]
         i_suffix = st.session_state["item_key_suffix"]
 
-        with spinner_supernova("Carregando produtos e fornecedores..."):
-            produtos_lista = carregar_produtos_cached()
-            fornecedores_lista = carregar_fornecedores_cached()
+        # Os cadastros já usam cache TTL; evitar overlay/modal em todo rerun
+        # reduz o tempo percebido ao digitar quantidades e pesquisar itens.
+        produtos_lista = carregar_produtos_cached()
+        fornecedores_lista = carregar_fornecedores_cached()
 
         prod_dict = {}
+        prod_bar_dict = {}
         for p in produtos_lista:
             c_prod = p[0] if p[0] and str(p[0]).strip() else "S/Cód"
             c_bar = p[1] if p[1] and str(p[1]).strip() else "S/Barras"
             label = f"{c_prod} | Barras: {c_bar} | {p[2]}"
             prod_dict[label] = (p[2], p[3] if p[3] else "KG")
+            prod_bar_dict[label] = str(p[1] or "").strip()
         prod_nomes_keys = list(prod_dict.keys())
 
         forn_por_nome = {}
@@ -2645,7 +4253,7 @@ else:
                 num_romaneio = st.text_input("Número do Romaneio", value=st.session_state[f"num_rom_auto_{k_suffix}"], disabled=True, key=f"num_rom_{k_suffix}")
                 tipo_operacao = st.selectbox("Tipo de Operação", ["", "Compra", "Bonificação", "Transferência", "Transferência/Bonificação", "Troca por Troca"], index=0, key=f"tipo_op_{k_suffix}", placeholder="Selecione o tipo...")
             with col2:
-                data_rec_val = seletor_data_unificado("Data do Recebimento (Livre - A partir de 2000)", f"rec_{k_suffix}")
+                data_rec_val = seletor_data_unificado("Data do Recebimento", f"rec_{k_suffix}")
                 data_rec_str = data_rec_val.strftime("%d/%m/%Y") if data_rec_val else ""
 
                 if tipo_operacao in ["Transferência", "Transferência/Bonificação"]:
@@ -2659,14 +4267,21 @@ else:
                     idx_loja_login = lista_lojas_opc.index(loja_atual_usuario) if loja_atual_usuario in lista_lojas_opc else 0
                     loja = st.selectbox("Loja", lista_lojas_opc, index=idx_loja_login, placeholder="Selecione a loja...", key=f"loja_{k_suffix}")
             with col3:
-                idx_sel = 0
-                atual_sel = st.session_state[f"val_sel_forn_{k_suffix}"]
-                if atual_sel in forn_nomes_keys:
-                    idx_sel = forn_nomes_keys.index(atual_sel) + 1
-                fornecedor_sel = st.selectbox("Fornecedor / Entregador Cadastrado", options=[""] + forn_nomes_keys, index=idx_sel, placeholder="Selecione o fornecedor...", key=f"sel_forn_{k_suffix}", on_change=atualizar_por_select)
-                if f"in_cod_forn_{k_suffix}" not in st.session_state:
-                    st.session_state[f"in_cod_forn_{k_suffix}"] = st.session_state[f"val_cod_forn_{k_suffix}"]
-                cod_fornecedor = st.text_input("Código do Fornecedor (Automático)", key=f"in_cod_forn_{k_suffix}", disabled=True)
+                # Um único seletor pesquisável; o texto exibido contém nome e código,
+                # permitindo localizar o fornecedor sem campo de pesquisa duplicado.
+                _forns_opcoes = [""] + forn_nomes_keys
+                _forn_atual = st.session_state.get(f"val_sel_forn_{k_suffix}", "")
+                _idx_forn = _forns_opcoes.index(_forn_atual) if _forn_atual in _forns_opcoes else 0
+                fornecedor_sel = st.selectbox(
+                    "Fornecedor / Entregador Cadastrado",
+                    options=_forns_opcoes,
+                    index=_idx_forn,
+                    format_func=lambda n: "Digite o nome ou código do fornecedor..." if not n else f"{n} | Código: {forn_por_nome.get(n, '')}",
+                    key=f"sel_forn_{k_suffix}",
+                    on_change=atualizar_por_select
+                )
+                # Código vem automaticamente do fornecedor selecionado; não exibir campo duplicado.
+                cod_fornecedor = st.session_state.get(f"val_cod_forn_{k_suffix}", "")
 
             col_tel1, col_tel2 = st.columns([2, 2])
             with col_tel1:
@@ -2695,18 +4310,53 @@ else:
         st.subheader("2. Itens do Recebimento")
         if "itens_romaneio" not in st.session_state: st.session_state["itens_romaneio"] = []
 
-        col_p1, col_p2, col_p3, col_p4, col_p5 = st.columns([2.5, 1.2, 1.2, 1.2, 1])
+        col_p1, col_p2, col_p3, col_p4 = st.columns([2.5, 1.2, 1.2, 1.2])
         with col_p1:
-            prod_label_sel = st.selectbox("Produto / Código / Barras", options=[""] + prod_nomes_keys, index=0, placeholder="Selecione o produto...", key=f"prod_sel_{k_suffix}_{i_suffix}")
+            _barcode_key = f"rom_barcode_{k_suffix}_{i_suffix}"
+            _prod_widget_key = f"prod_sel_{k_suffix}_{i_suffix}"
+            _prod_col, _scan_col = st.columns([5, 1], vertical_alignment="bottom")
+            with _prod_col:
+                with st.form(key=f"rom_prod_search_form_{k_suffix}_{i_suffix}"):
+                    _search_prod = st.text_input("Buscar produto por código ou descrição", key=f"rom_prod_search_{k_suffix}_{i_suffix}", placeholder="Digite código exato ou parte da descrição...")
+                    _search_prod_btn = st.form_submit_button("🔎 Pesquisar")
+                if _search_prod_btn:
+                    st.session_state[f"rom_prod_search_result_{k_suffix}_{i_suffix}"] = _search_prod.strip()
+                _qprod = str(st.session_state.get(f"rom_prod_search_result_{k_suffix}_{i_suffix}", "")).strip().lower()
+                _matches_rom = []
+                if _qprod:
+                    for _lab in prod_nomes_keys:
+                        _code = str(_lab.split(" | ", 1)[0]).strip().lower()
+                        _bar = str(prod_bar_dict.get(_lab, "")).strip().lower()
+                        _desc = str(prod_dict[_lab][0] or "").strip().lower()
+                        if _qprod == _code or (_bar and _qprod == _bar) or _qprod in _desc:
+                            _matches_rom.append(_lab)
+                if len(_matches_rom) == 1:
+                    st.session_state[_prod_widget_key] = _matches_rom[0]
+                elif _prod_widget_key in st.session_state and st.session_state[_prod_widget_key] not in _matches_rom:
+                    st.session_state[_prod_widget_key] = ""
+                if _matches_rom:
+                    prod_label_sel = st.selectbox("Resultados encontrados", options=[""] + _matches_rom, index=0, placeholder="Selecione o produto...", key=_prod_widget_key)
+                elif _qprod:
+                    st.info("Nenhum produto encontrado. Código interno e código de barras são pesquisados por correspondência exata.")
+                    prod_label_sel = ""
+                else:
+                    st.caption("Digite a pesquisa e pressione Enter ou Pesquisar para listar os produtos.")
+                    prod_label_sel = ""
+            with _scan_col:
+                st.caption("Coletor")
+                def _rom_scanner_enter():
+                    _vscan = str(st.session_state.get(f"rom_scanner_input_{k_suffix}_{i_suffix}", "")).strip()
+                    if _vscan: st.session_state[f"rom_prod_search_result_{k_suffix}_{i_suffix}"] = _vscan
+                st.text_input("Código bipado", key=f"rom_scanner_input_{k_suffix}_{i_suffix}", placeholder="Bipe aqui", label_visibility="collapsed", on_change=_rom_scanner_enter)
+                _scan_value_rom = st.session_state.get(f"rom_scanner_input_{k_suffix}_{i_suffix}", "").strip()
+                if _scan_value_rom: st.caption("Código recebido; confira o resultado da pesquisa.")
             prod_nome_real = prod_dict[prod_label_sel][0] if prod_label_sel and prod_label_sel != "" and prod_dict else ""
+            und_sel = prod_dict[prod_label_sel][1] if prod_label_sel and prod_label_sel != "" and prod_dict else "KG"
         with col_p2:
-            und_padrao = prod_dict[prod_label_sel][1] if prod_label_sel and prod_label_sel != "" and prod_dict else "KG"
-            und_sel = st.selectbox("UND", ["KG", "UNID", "GRM", "CX"], index=(["KG", "UNID", "GRM", "CX"].index(und_padrao) if und_padrao in ["KG", "UNID", "GRM", "CX"] else 0), key=f"und_sel_{k_suffix}_{i_suffix}")
-        with col_p3:
             qtd_str_input = st.text_input("Qtd / Peso", placeholder="", key=f"qtd_{k_suffix}_{i_suffix}")
-        with col_p4:
+        with col_p3:
             val_unit_str_input = st.text_input("Valor Unit. (R$)", placeholder="", key=f"vunit_{k_suffix}_{i_suffix}")
-        with col_p5:
+        with col_p4:
             st.write("")
             st.write("")
             if st.button("➕ Add", type="primary", key=f"btn_add_{k_suffix}_{i_suffix}"):
@@ -2768,7 +4418,7 @@ else:
             forn_final = fornecedor if isinstance(fornecedor, str) else ""
             cod_forn_val = st.session_state[f"val_cod_forn_{k_suffix}"]
             if not forn_final.strip(): st.error("Selecione o fornecedor na lista cadastrada.")
-            elif not data_rec_str: st.error("A Data do Recebimento é obrigatória!")
+            elif not data_rec_str: st.error("Informe uma Data do Recebimento válida no formato DD/MM/AAAA!")
             elif tipo_operacao in ["Transferência", "Transferência/Bonificação"] and (not loja_origem or not loja_destino): st.error("Selecione a Loja de Origem e a Loja de Destino!")
             elif tipo_operacao not in ["Transferência", "Transferência/Bonificação"] and not loja: st.error("Selecione a loja!")
             elif pag_a_vista == "NÃO" and not data_pag_str: st.error("A Data para Pagamento é obrigatória para compras a prazo!")
@@ -2845,6 +4495,7 @@ else:
                             itens_salvos_pdf.append([None, itm["produto"], q_val, itm["unidade"], v_u_val, v_t_val])
 
                         conn.commit()
+                        st.cache_data.clear()
 
                         romaneio_dict_atual = {
                             "numero_romaneio": num_rom_final, "data_recebimento": data_rec_str,
@@ -2902,12 +4553,9 @@ else:
     elif menu == "Consultar Romaneios":
         st.title("🗂️ Consultar & Gerenciar Romaneios de Recebimento")
         with spinner_supernova("Carregando romaneios..."):
-            conn, db_type = get_db_connection()
-            try:
-                df_rom = pd.read_sql_query("SELECT id, numero_romaneio, loja, loja_origem, loja_destino, data_recebimento, fornecedor, codigo_fornecedor, telefone_fornecedor, conferente, pagamento_a_vista, data_pagamento, caminho_foto, assinatura_conferente, assinatura_entregador, status_nota, tipo_operacao, observacoes, ass_conf_b64, ass_ent_b64 FROM romaneios ORDER BY id DESC", conn)
-                df_all_itens = pd.read_sql_query("SELECT romaneio_id, SUM(valor_total) as valor_total_rom FROM romaneio_itens GROUP BY romaneio_id", conn)
-            finally:
-                conn.close()
+            df_rom, df_all_itens = _carregar_romaneios_e_totais_cached()
+            df_rom = df_rom.copy()
+            df_all_itens = df_all_itens.copy()
 
         if df_rom.empty:
             st.info("Nenhum romaneio registrado no sistema.")
@@ -2934,9 +4582,13 @@ else:
                 prefixo_sino = "🔔 " if tem_pendente_loja else ""
                 nomes_abas_lojas.append(f"{prefixo_sino}🏪 {l}")
 
-            tabs_lojas = st.tabs(nomes_abas_lojas)
-            for idx_l, loja_nome in enumerate(lojas_para_exibir):
-                with tabs_lojas[idx_l]:
+            loja_nome = st.selectbox(
+                "📁 Selecione a loja para consultar",
+                options=lojas_para_exibir,
+                format_func=lambda loja: nomes_abas_lojas[lojas_para_exibir.index(loja)],
+                key="consulta_romaneios_loja_ativa"
+            )
+            if True:
                     st.markdown(f"### 📋 Romaneios - {loja_nome}")
                     df_loja_atual = df_rom[
                         df_rom["loja"].str.contains(loja_nome, case=False, na=False) |
@@ -2946,13 +4598,14 @@ else:
                     if df_loja_atual.empty:
                         st.info(f"Nenhum romaneio registrado para a {loja_nome}.")
                     else:
+                        # Consulta específica de Troca por Troca fica no menu de tratativas.
+                        df_loja_atual = df_loja_atual[df_loja_atual["tipo_operacao"].str.strip().str.lower() != "troca por troca"].copy()
                         tipos_operacao_map = {
                             "📋 TODOS OS TIPOS": "TODOS OS TIPOS",
                             "🛒 Compra": "Compra",
                             "🎁 Bonificação": "Bonificação",
                             "🚚 Transferência": "Transferência",
-                            "📦 Transferência/Bonificação": "Transferência/Bonificação",
-                            "🔄 Troca por Troca": "Troca por Troca"
+                            "📦 Transferência/Bonificação": "Transferência/Bonificação"
                         }
                         
                         nomes_abas_tipos = []
@@ -2971,9 +4624,13 @@ else:
                             sino_tp = "🔔 " if tem_pendente_tp else ""
                             nomes_abas_tipos.append(f"{sino_tp}{label_tp}")
 
-                        subtabs_tipo = st.tabs(nomes_abas_tipos)
-                        for idx_t, (label_aba, tipo_op_val) in enumerate(tipos_operacao_map.items()):
-                            with subtabs_tipo[idx_t]:
+                        label_aba_sel = st.selectbox(
+                            "📂 Categoria de romaneio",
+                            options=nomes_abas_tipos,
+                            key=f"consulta_romaneios_categoria_{loja_nome}"
+                        )
+                        tipo_op_val = list(tipos_operacao_map.values())[nomes_abas_tipos.index(label_aba_sel)]
+                        if True:
                                 if tipo_op_val == "TODOS OS TIPOS":
                                     df_tipo_atual = df_loja_atual.copy()
                                 else:
@@ -3054,7 +4711,20 @@ else:
                                                                 (str(novo_st_sel), r_id_st)
                                                             )
                                                             conn_st.commit()
-                                                            st.success("Status atualizado com sucesso!")
+                                                            _status_rom_ant=str(row_sel.get("status_nota") or "Pendente")
+                                                            if str(novo_st_sel)!=_status_rom_ant:
+                                                                _thread_ref_rom=str(row_sel.get("numero_romaneio") or "").strip()
+                                                                _thread_key_rom="horticontrol-troca-"+re.sub(r"[^A-Za-z0-9_-]","-",_thread_ref_rom)[:80]
+                                                                _msg_rom_status=("📋 ATUALIZAÇÃO DO ROMANEIO RELACIONADO À TRATATIVA\n"
+                                                                    +f"Romaneio: {_thread_ref_rom}\nFornecedor: {row_sel.get('fornecedor') or 'N/A'}\n"
+                                                                    +f"Status anterior: {_status_rom_ant}\nNovo status: {novo_st_sel}\n"
+                                                                    +f"Atualizado por: {user_info['nome']}")
+                                                                _chat_rom_ok=enviar_notificacao_google_chat(_msg_rom_status,thread_key=_thread_key_rom)
+                                                            else:
+                                                                _chat_rom_ok=True
+                                                            st.cache_data.clear()
+                                                            if _chat_rom_ok: st.success("Status atualizado com sucesso e aviso incluído na conversa do romaneio.")
+                                                            else: st.warning("Status atualizado, mas o Google Chat não confirmou o aviso. Confira os Logs/Secrets.")
                                                             st.rerun()
                                                         except Exception as e:
                                                             conn_st.rollback()
@@ -3089,6 +4759,7 @@ else:
                                                                 cur_del.execute("DELETE FROM romaneio_itens WHERE romaneio_id = %s" if db_t_del == "postgres" else "DELETE FROM romaneio_itens WHERE romaneio_id = ?", (r_id_del,))
                                                                 cur_del.execute("DELETE FROM romaneios WHERE id = %s" if db_t_del == "postgres" else "DELETE FROM romaneios WHERE id = ?", (r_id_del,))
                                                                 conn_del.commit()
+                                                                st.cache_data.clear()
                                                                 st.success("Excluído com sucesso!")
                                                                 st.rerun()
                                                             except Exception as e:
@@ -3151,6 +4822,7 @@ else:
                                                                         (novo_forn_ed.strip(), novo_cod_forn_ed.strip(), novo_tel_ed.strip(), novo_tipo_op_ed, novo_pag_v_ed, nova_dt_pag_ed.strip(), novas_obs_ed.strip(), r_id_urom)
                                                                     )
                                                                 conn_urom.commit()
+                                                                st.cache_data.clear()
                                                                 st.success("Romaneio atualizado com sucesso pelo administrador!")
                                                                 st.rerun()
                                                             except Exception as e:
@@ -3192,7 +4864,7 @@ else:
                 col_dt1, col_dt2, col_dt3 = st.columns([1.5, 1.5, 1.5])
                 with col_dt1: status_bonf = st.selectbox("STATUS", ["", "Disponível", "Parcialmente Utilizada", "Totalmente Utilizada"], index=0, placeholder="Selecione o status...", key=f"bonf_st_{bf_suf}")
                 with col_dt2: 
-                    data_entrada_manual = seletor_data_unificado("Data de Entrada (Livre)", f"cad_bonf_dt_{bf_suf}")
+                    data_entrada_manual = seletor_data_unificado("Data de Entrada (Livre)", f"cad_bonf_dt_{bf_suf}", dentro_de_form=True)
                 with col_dt3:
                     hora_auto = datetime.now(ZoneInfo("America/Manaus")).strftime('%H:%M:%S')
                     st.text_input("Hora de Entrada", value=hora_auto, disabled=True, key=f"bonf_hr_{bf_suf}")
@@ -3224,6 +4896,7 @@ else:
                                     (num_nota_bonf.strip(), loja_bonf, dt_entrada_str, float(valor_bonf_val), status_bonf, prod_bonf, path_anexo_bonf, tipo_bonf_sel, b64_anexo_str)
                                 )
                                 conn_b.commit()
+                                st.cache_data.clear()
                                 mensagem_bonificacao_chat = (
                                     "🎁 *NOVA BONIFICAÇÃO / TRANSFERÊNCIA CADASTRADA*\n"
                                     f"Nota fiscal: {num_nota_bonf.strip()}\n"
@@ -3260,11 +4933,7 @@ else:
             with f_col4: f_prod = st.text_input("Filtrar por Produto", value="", placeholder="Produto...", key="f_prod_bonf")
 
         with spinner_supernova("Carregando registros de bonificação..."):
-            conn_b_sel, db_tb_sel = get_db_connection()
-            try:
-                df_bonf = pd.read_sql_query("SELECT id, numero_nota, loja, data_entrada, valor_bonificacao, status, produto_hortifruti, caminho_anexo, tipo_bonificacao, anexo_b64 FROM bonificacoes ORDER BY id DESC", conn_b_sel)
-            finally:
-                conn_b_sel.close()
+            df_bonf = _carregar_bonificacoes_cached().copy()
 
         if not df_bonf.empty:
             if f_nota.strip(): df_bonf = df_bonf[df_bonf["numero_nota"].str.contains(f_nota.strip(), case=False, na=False)]
@@ -3363,7 +5032,7 @@ else:
                         idx_loja_alt = lista_lojas_alt.index(reg_obj_atual["loja"]) if reg_obj_atual["loja"] in lista_lojas_alt else 0
                         nova_loja_nota = st.selectbox("Loja", lista_lojas_alt, index=idx_loja_alt)
                     with col_e3: 
-                        nova_data_input = seletor_data_unificado("Data de Entrada (Livre)", "edit_bonf_dt")
+                        nova_data_input = seletor_data_unificado("Data de Entrada (Livre)", "edit_bonf_dt", dentro_de_form=True)
                     with col_e4:
                         status_atuais_lst = ["Disponível", "Parcialmente Utilizada", "Totalmente Utilizada"]
                         idx_st_atual = status_atuais_lst.index(reg_obj_atual["status"]) if reg_obj_atual["status"] in status_atuais_lst else 0
@@ -3407,6 +5076,7 @@ else:
                                         (val_f_edit, nova_loja_nota, nova_data_str, novo_st_nota, novo_prod_nota, reg_id_b)
                                     )
                                 conn_up_dir.commit()
+                                st.cache_data.clear()
                                 st.success("Registo atualizado com sucesso!")
                                 st.rerun()
                             except Exception as e:
@@ -3425,6 +5095,7 @@ else:
                                     (int(id_reg_atual) if db_td_b == "postgres" else id_reg_atual,)
                                 )
                                 conn_del_b.commit()
+                                st.cache_data.clear()
                                 st.success("Bonificação excluída com sucesso!")
                                 st.rerun()
                             except Exception as e:
@@ -3493,6 +5164,7 @@ else:
                             (novo_st_auto, r_b_id)
                         )
                 conn_b_all.commit()
+                st.cache_data.clear()
         except Exception:
             conn_b_all.rollback()
         finally:
@@ -3594,7 +5266,7 @@ else:
 
                 col_dm1, col_dm2 = st.columns(2)
                 with col_dm1: 
-                    data_baixa_man = seletor_data_unificado("Data da Baixa (Livre)", f"bx_dt_{bx_suf}")
+                    data_baixa_man = seletor_data_unificado("Data da Baixa (Livre)", f"bx_dt_{bx_suf}", dentro_de_form=True)
                 with col_dm2:
                     hora_baixa_aut = datetime.now(ZoneInfo("America/Manaus")).strftime('%H:%M:%S')
                     st.text_input("Hora da Baixa", value=hora_baixa_aut, disabled=True, key=f"bx_hr_{bx_suf}")
@@ -3670,6 +5342,7 @@ else:
                                     )
 
                                     conn_ins.commit()
+                                    st.cache_data.clear()
                                     mensagem_baixa_chat = (
                                         "📉 *NOVA BAIXA DE AVARIA REGISTRADA*\n"
                                         f"Loja: {lojas_baixa_sel}\n"
@@ -3706,11 +5379,7 @@ else:
             with fb3: f_prod_bx = st.text_input("Filtrar por Produto", value="", placeholder="Produto...")
 
         with spinner_supernova("Carregando tabela de baixas..."):
-            conn_bx_view, db_tbx_v = get_db_connection()
-            try:
-                df_bx_table = pd.read_sql_query("SELECT id, loja_baixa, data_baixa, ref_bon_transferen, nf_baixa, nf_b_entrada, produto_hortifruti, quantidade_kg_cx, valor_total_avaria, saldo_restante_nota, saldo_total_disponivel, nf_baixa_b64 FROM baixas_avarias ORDER BY id DESC", conn_bx_view)
-            finally:
-                conn_bx_view.close()
+            df_bx_table = _carregar_baixas_avarias_cached().copy()
 
         if not df_bx_table.empty:
             if f_loja_bx != "TODAS": df_bx_table = df_bx_table[df_bx_table["loja_baixa"] == f_loja_bx]
@@ -3857,6 +5526,7 @@ else:
                                                 (str(nova_loja_bx), str(novo_ref_bx).strip(), str(nova_nf_b_entrada), str(novo_prod_bx), float(q_f_ed), float(v_f_ed), float(novo_saldo_restante_ed), float(saldo_disp_edit), reg_id_bx)
                                             )
                                         conn_up_bx.commit()
+                                        st.cache_data.clear()
                                         st.success("Baixa atualizada com sucesso!")
                                         st.rerun()
                                     except Exception as e:
@@ -3875,6 +5545,7 @@ else:
                                             (int(id_bx_atual) if db_td_bx == "postgres" else id_bx_atual,)
                                         )
                                         conn_del_bx.commit()
+                                        st.cache_data.clear()
                                         st.success("Baixa excluída com sucesso!")
                                         st.rerun()
                                     except Exception as e:
@@ -3888,18 +5559,16 @@ else:
     elif menu == "Relatórios & Gráficos" and is_admin:
         with spinner_supernova("Carregando relatórios e BI..."):
             st.title("📊 Relatórios & Business Intelligence (BI) Executive")
-        tab_bi_receb, tab_bi_bonf_avaria = st.tabs([
+        tab_bi_receb, tab_bi_bonf_avaria, tab_bi_trocas = st.tabs([
             "📋 BI de Recebimento de Cargas",
-            "📈 BI Bonificações, Transferências & Prevenção de Perdas"
+            "📈 BI Bonificações, Transferências & Prevenção de Perdas",
+            "🔄 BI Troca por Troca"
         ])
-        conn, db_type = get_db_connection()
-        try:
-            df_roms = pd.read_sql_query("SELECT id, numero_romaneio, loja, loja_destino, data_recebimento, tipo_operacao FROM romaneios ORDER BY id DESC", conn)
-            df_itens = pd.read_sql_query("SELECT romaneio_id, produto, quantidade, valor_total FROM romaneio_itens", conn)
-            df_bonf_rel = pd.read_sql_query("SELECT id, loja, data_entrada, valor_bonificacao, status, produto_hortifruti, tipo_bonificacao FROM bonificacoes ORDER BY id DESC", conn)
-            df_baixas_rel = pd.read_sql_query("SELECT id, loja_baixa, data_baixa, produto_hortifruti, quantidade_kg_cx, valor_total_avaria FROM baixas_avarias ORDER BY id DESC", conn)
-        finally:
-            conn.close()
+        df_roms, df_itens, df_bonf_rel, df_baixas_rel, df_trocas_rel, df_troca_itens_rel = _carregar_dados_bi_cached()
+        df_roms = df_roms.copy()
+        df_itens = df_itens.copy()
+        df_bonf_rel = df_bonf_rel.copy()
+        df_baixas_rel = df_baixas_rel.copy()
 
         with tab_bi_receb:
             if df_roms.empty or df_itens.empty:
@@ -3909,7 +5578,7 @@ else:
                 df_full = df_itens.merge(df_roms, left_on='romaneio_id', right_on='id', suffixes=('_item', '_romaneio'))
 
                 st.markdown("### 🔍 Filtros da Análise Gerencial (Período Livre)")
-                col_f0, col_f1, col_f2, col_f3, col_f4 = st.columns([1.2, 1, 1, 1, 1])
+                col_f0, col_f1, col_f2, col_f3, col_f4, col_f5, col_f6 = st.columns([1.2, 1, 1, 1, 1, 1, 1])
                 with col_f0:
                     lista_tipos_op_bi = ["TODOS OS TIPOS", "Compra", "Bonificação", "Transferência", "Transferência/Bonificação", "Troca por Troca"]
                     tipo_op_bi_sel = st.selectbox("Tipo de Operação", options=lista_tipos_op_bi, index=0, key="rel_filter_tipo_op")
@@ -3921,6 +5590,12 @@ else:
                 with col_f4:
                     dt_max = df_roms['data_dt'].max() if not df_roms['data_dt'].isna().all() else datetime.now(ZoneInfo("America/Manaus"))
                     dt_fim = seletor_data_unificado("Data Fim", "bi_fim")
+                with col_f5:
+                    fornecedores_bi = ["TODOS OS FORNECEDORES"] + sorted(df_roms["fornecedor"].fillna("").astype(str).loc[lambda x: x.str.strip() != ""].unique().tolist())
+                    fornecedor_bi_sel = st.selectbox("Fornecedor", fornecedores_bi, key="rel_filter_fornecedor")
+                with col_f6:
+                    conferentes_bi = ["TODOS OS CONFERENTES"] + sorted(df_roms["conferente"].fillna("").astype(str).loc[lambda x: x.str.strip() != ""].unique().tolist())
+                    conferente_bi_sel = st.selectbox("Conferente", conferentes_bi, key="rel_filter_conferente")
 
                 df_filtrado = df_full.copy()
                 if tipo_op_bi_sel != "TODOS OS TIPOS":
@@ -3929,6 +5604,10 @@ else:
                     df_filtrado = df_filtrado[df_filtrado["loja"].str.contains(loja_sel, case=False, na=False) | df_filtrado.get("loja_destino", pd.Series(dtype=str)).str.contains(loja_sel, case=False, na=False)]
                 if prod_sel != "TODOS OS PRODUTOS":
                     df_filtrado = df_filtrado[df_filtrado["produto"] == prod_sel]
+                if fornecedor_bi_sel != "TODOS OS FORNECEDORES":
+                    df_filtrado = df_filtrado[df_filtrado["fornecedor"].fillna("").astype(str) == fornecedor_bi_sel]
+                if conferente_bi_sel != "TODOS OS CONFERENTES":
+                    df_filtrado = df_filtrado[df_filtrado["conferente"].fillna("").astype(str) == conferente_bi_sel]
                 if dt_inicio and dt_fim:
                     df_filtrado = df_filtrado[(df_filtrado["data_dt"] >= pd.to_datetime(dt_inicio)) & (df_filtrado["data_dt"] <= pd.to_datetime(dt_fim))]
 
@@ -3941,6 +5620,9 @@ else:
                     num_roms = df_filtrado['numero_romaneio'].nunique()
                     val_troca = float(df_filtrado[df_filtrado['tipo_operacao'].str.contains("Troca por Troca", case=False, na=False)]['valor_total'].sum())
                     val_transf = float(df_filtrado[df_filtrado['tipo_operacao'].str.contains("Transferência", case=False, na=False)]['valor_total'].sum())
+                    qtd_total_bi = float(df_filtrado["quantidade"].sum())
+                    valor_medio_rom_bi = float(df_filtrado.groupby("numero_romaneio")["valor_total"].sum().mean()) if num_roms else 0.0
+                    rom_pendentes_bi = int(df_filtrado[df_filtrado["status_nota"].fillna("").astype(str).str.contains("pendente", case=False)]["numero_romaneio"].nunique())
 
                     df_bx_periodo = df_baixas_rel.copy()
                     if not df_bx_periodo.empty:
@@ -3953,12 +5635,15 @@ else:
                             df_bx_periodo = df_bx_periodo[(df_bx_periodo['data_dt'] >= pd.to_datetime(dt_inicio)) & (df_bx_periodo['data_dt'] <= pd.to_datetime(dt_fim))]
                     val_perdas_evitadas = float(df_bx_periodo['valor_total_avaria'].sum()) if not df_bx_periodo.empty else 0.0
 
-                    kpi1, kpi2, kpi3, kpi4, kpi5 = st.columns(5)
+                    kpi1, kpi2, kpi3, kpi4, kpi5, kpi6, kpi7 = st.columns(7)
                     kpi1.metric("Valor Total Recebido", f"R$ {fmt_ptbr(tot_recebido, 2)}")
                     kpi2.metric("Entradas no Período", f"{num_roms} romaneios")
                     kpi3.metric("Total Transferências", f"R$ {fmt_ptbr(val_transf, 2)}")
                     kpi4.metric("Total Troca por Troca", f"R$ {fmt_ptbr(val_troca, 2)}")
                     kpi5.metric("Perdas Evitadas", f"R$ {fmt_ptbr(val_perdas_evitadas, 2)}", delta="Economia", delta_color="normal")
+                    kpi6.metric("Quantidade / Peso", fmt_ptbr(qtd_total_bi, 2))
+                    kpi7.metric("Romaneios Pendentes", str(rom_pendentes_bi))
+                    st.caption(f"Valor médio por romaneio no filtro: R$ {fmt_ptbr(valor_medio_rom_bi, 2)}")
 
                     st.markdown("---")
                     col_g1, col_g2 = st.columns(2)
@@ -4000,6 +5685,9 @@ else:
                         st.plotly_chart(fig_perdas, use_container_width=True)
 
                     st.markdown("---")
+                    st.subheader("📑 Consolidação por Loja, Operação e Fornecedor")
+                    resumo_bi = df_filtrado.groupby(["loja", "tipo_operacao", "fornecedor", "conferente"], dropna=False).agg(Romaneios=("numero_romaneio", "nunique"), Quantidade=("quantidade", "sum"), Valor=("valor_total", "sum")).reset_index().sort_values("Valor", ascending=False)
+                    st.dataframe(resumo_bi, use_container_width=True, hide_index=True)
                     st.download_button(
                         label="📥 Descarregar Relatório Consolidado (Excel / CSV)",
                         data=df_filtrado.to_csv(index=False, sep=';').encode('utf-8-sig'),
@@ -4101,6 +5789,80 @@ else:
                     mime="application/pdf", type="primary", key="btn_download_executivo_bi"
                 )
 
+        with tab_bi_trocas:
+            st.subheader("🔄 Análise Gerencial — Troca por Troca de Avarias")
+            if df_trocas_rel.empty:
+                st.info("Ainda não existem registros de Troca por Troca para analisar.")
+            else:
+                df_trocas_bi = df_trocas_rel.copy()
+                df_trocas_bi["data_dt"] = pd.to_datetime(df_trocas_bi["data_operacao"], format="%d/%m/%Y", errors="coerce")
+                df_troca_full_bi = df_troca_itens_rel.merge(df_trocas_bi, left_on="troca_id", right_on="id", how="inner") if not df_troca_itens_rel.empty else pd.DataFrame()
+                _troca_lojas = ["TODAS AS LOJAS"] + sorted(df_trocas_bi["setor_loja"].fillna("").astype(str).loc[lambda x: x.str.strip() != ""].unique().tolist())
+                _troca_forns = ["TODOS OS FORNECEDORES"] + sorted(df_trocas_bi["fornecedor"].fillna("").astype(str).loc[lambda x: x.str.strip() != ""].unique().tolist())
+                _troca_status = ["TODOS OS STATUS"] + sorted(df_trocas_bi["status"].fillna("Troca pendente").astype(str).unique().tolist())
+                _tf1, _tf2, _tf3, _tf4 = st.columns(4)
+                with _tf1: _t_loja_sel = st.selectbox("Loja / Setor", _troca_lojas, key="bi_troca_loja")
+                with _tf2: _t_forn_sel = st.selectbox("Fornecedor", _troca_forns, key="bi_troca_forn")
+                with _tf3: _t_status_sel = st.selectbox("Status da Troca", _troca_status, key="bi_troca_status")
+                with _tf4: _t_periodo_sel = st.selectbox("Período", ["Todo o histórico", "Últimos 30 dias", "Últimos 90 dias", "Ano atual"], key="bi_troca_periodo")
+                if _t_loja_sel != "TODAS AS LOJAS": df_trocas_bi = df_trocas_bi[df_trocas_bi["setor_loja"] == _t_loja_sel]
+                if _t_forn_sel != "TODOS OS FORNECEDORES": df_trocas_bi = df_trocas_bi[df_trocas_bi["fornecedor"] == _t_forn_sel]
+                if _t_status_sel != "TODOS OS STATUS": df_trocas_bi = df_trocas_bi[df_trocas_bi["status"].fillna("Troca pendente") == _t_status_sel]
+                _hoje_tbi = pd.Timestamp(datetime.now(ZoneInfo("America/Manaus")).date())
+                if _t_periodo_sel == "Últimos 30 dias": df_trocas_bi = df_trocas_bi[df_trocas_bi["data_dt"] >= _hoje_tbi - pd.Timedelta(days=30)]
+                elif _t_periodo_sel == "Últimos 90 dias": df_trocas_bi = df_trocas_bi[df_trocas_bi["data_dt"] >= _hoje_tbi - pd.Timedelta(days=90)]
+                elif _t_periodo_sel == "Ano atual": df_trocas_bi = df_trocas_bi[df_trocas_bi["data_dt"].dt.year == _hoje_tbi.year]
+                if df_trocas_bi.empty:
+                    st.info("Nenhuma troca encontrada com os filtros selecionados.")
+                else:
+                    _troca_ids_bi = df_trocas_bi["id"].tolist()
+                    _troca_itens_filtrados = df_troca_full_bi[df_troca_full_bi["id"].isin(_troca_ids_bi)].copy() if not df_troca_full_bi.empty else pd.DataFrame()
+                    _qtd_troca_bi = float(_troca_itens_filtrados["quantidade"].sum()) if not _troca_itens_filtrados.empty else 0.0
+                    _num_troca_bi = int(df_trocas_bi["id"].nunique())
+                    _forn_troca_bi = int(df_trocas_bi["fornecedor"].nunique())
+                    _pend_troca_bi = int(df_trocas_bi["status"].fillna("Troca pendente").str.contains("pendente", case=False).sum())
+                    _km1, _km2, _km3, _km4 = st.columns(4)
+                    _km1.metric("Trocas registradas", _num_troca_bi)
+                    _km2.metric("Produtos / Quantidade", fmt_ptbr(_qtd_troca_bi, 2))
+                    _km3.metric("Fornecedores envolvidos", _forn_troca_bi)
+                    _km4.metric("Trocas pendentes", _pend_troca_bi)
+                    st.markdown("---")
+                    _tg1, _tg2 = st.columns(2)
+                    with _tg1:
+                        st.markdown("#### Evolução mensal das trocas")
+                        _tm = df_trocas_bi.dropna(subset=["data_dt"]).copy()
+                        if not _tm.empty:
+                            _tm["Mês"] = _tm["data_dt"].dt.to_period("M").astype(str)
+                            _tm_count = _tm.groupby("Mês")["id"].nunique().reset_index(name="Trocas")
+                            st.plotly_chart(px.line(_tm_count, x="Mês", y="Trocas", markers=True, title="Quantidade de controles por mês"), use_container_width=True)
+                    with _tg2:
+                        st.markdown("#### Distribuição por status")
+                        _ts = df_trocas_bi.assign(Status=df_trocas_bi["status"].fillna("Troca pendente")).groupby("Status")["id"].nunique().reset_index(name="Registros")
+                        st.plotly_chart(px.pie(_ts, names="Status", values="Registros", hole=0.42), use_container_width=True)
+                    _tg3, _tg4 = st.columns(2)
+                    with _tg3:
+                        st.markdown("#### Trocas por loja / setor")
+                        _tl = df_trocas_bi.groupby("setor_loja")["id"].nunique().reset_index(name="Trocas").sort_values("Trocas", ascending=False)
+                        st.plotly_chart(px.bar(_tl, x="setor_loja", y="Trocas", text_auto=True), use_container_width=True)
+                    with _tg4:
+                        st.markdown("#### Fornecedores com mais trocas")
+                        _tf = df_trocas_bi.groupby("fornecedor")["id"].nunique().reset_index(name="Trocas").sort_values("Trocas", ascending=False).head(10)
+                        st.plotly_chart(px.bar(_tf, x="fornecedor", y="Trocas", text_auto=True), use_container_width=True)
+                    if not _troca_itens_filtrados.empty:
+                        _tg5, _tg6 = st.columns(2)
+                        with _tg5:
+                            st.markdown("#### Produtos mais trocados por quantidade")
+                            _tp = _troca_itens_filtrados.groupby("descricao_produto")["quantidade"].sum().reset_index().sort_values("quantidade", ascending=False).head(10)
+                            st.plotly_chart(px.bar(_tp, x="descricao_produto", y="quantidade", text_auto=".2f"), use_container_width=True)
+                        with _tg6:
+                            st.markdown("#### Quantidade por unidade")
+                            _tu = _troca_itens_filtrados.groupby("unidade")["quantidade"].sum().reset_index()
+                            st.plotly_chart(px.pie(_tu, names="unidade", values="quantidade", hole=0.4), use_container_width=True)
+                    st.markdown("#### Relação de controles de Troca por Troca")
+                    _troca_tabela_bi = df_trocas_bi[["numero_controle", "data_operacao", "setor_loja", "fornecedor", "conferente", "status"]].rename(columns={"numero_controle":"Controle", "data_operacao":"Data", "setor_loja":"Loja / Setor", "fornecedor":"Fornecedor", "conferente":"Responsável", "status":"Status"})
+                    st.dataframe(_troca_tabela_bi, use_container_width=True, hide_index=True)
+                    st.download_button("📥 Exportar análise de Troca por Troca (CSV)", data=df_trocas_bi.to_csv(index=False, sep=";").encode("utf-8-sig"), file_name=f"BI_Troca_por_Troca_{datetime.now(ZoneInfo('America/Manaus')).strftime('%Y%m%d')}.csv", mime="text/csv", key="bi_export_trocas")
+
     elif menu == "Gerenciar Cadastros (Produtos)" and is_admin:
         with spinner_supernova("Carregando cadastros..."):
             st.title("🛒 Gerenciamento e Cadastro (Produtos & Fornecedores)")
@@ -4115,7 +5877,7 @@ else:
                     with col_cp1: cod_prod_input = st.text_input("Código do Produto", placeholder="", key=f"cp_cod_{pf_suf}")
                     with col_cp2: cod_bar_input = st.text_input("Código de Barras", placeholder="", key=f"cp_bar_{pf_suf}")
                     with col_cp3: nome_p = st.text_input("Nome do Produto *", placeholder="", key=f"cp_nome_{pf_suf}")
-                    with col_cp4: und_p = st.selectbox("Unidade", ["KG", "UNID", "GRM", "CX"], index=0, key=f"cp_und_{pf_suf}")
+                    
                     if st.form_submit_button("➕ Cadastrar Produto", type="primary"):
                         if not nome_p.strip(): st.error("O Nome é obrigatório.")
                         else:
@@ -4123,8 +5885,9 @@ else:
                                 conn, db_type = get_db_connection()
                                 try:
                                     cursor = conn.cursor()
-                                    cursor.execute("INSERT INTO produtos (codigo_barras, codigo_produto, nome, unidade_padrao) VALUES (%s, %s, %s, %s)" if db_type == "postgres" else "INSERT INTO produtos (codigo_barras, codigo_produto, nome, unidade_padrao) VALUES (?, ?, ?, ?)", (cod_bar_input.strip() if cod_bar_input else None, cod_prod_input.strip() if cod_prod_input else None, nome_p.strip().upper(), und_p))
+                                    cursor.execute("INSERT INTO produtos (codigo_barras, codigo_produto, nome, unidade_padrao) VALUES (%s, %s, %s, %s)" if db_type == "postgres" else "INSERT INTO produtos (codigo_barras, codigo_produto, nome, unidade_padrao) VALUES (?, ?, ?, ?)", (cod_bar_input.strip() if cod_bar_input else None, cod_prod_input.strip() if cod_prod_input else None, nome_p.strip().upper(), "KG"))
                                     conn.commit()
+                                    st.cache_data.clear()
                                     carregar_produtos_cached.clear()
                                     st.session_state["prod_form_suf"] += 1
                                     st.success("Cadastrado com sucesso!")
@@ -4185,9 +5948,7 @@ else:
                             ep_cod_bar = st.text_input("Código de Barras", value=dados_p_atual[0] or "")
                             ep_cod_prod = st.text_input("Código do Produto", value=dados_p_atual[1] or "")
                             ep_nome = st.text_input("Nome do Produto", value=dados_p_atual[2] or "")
-                            lista_unds = ["KG", "UNID", "GRM", "CX"]
-                            idx_u = lista_unds.index(dados_p_atual[3]) if dados_p_atual[3] in lista_unds else 0
-                            ep_und = st.selectbox("Unidade", lista_unds, index=idx_u)
+
                             col_bp1, col_bp2 = st.columns(2)
                             with col_bp1: btn_salvar_prod = st.form_submit_button("💾 Salvar Alterações", type="primary")
                             with col_bp2: btn_excluir_prod = st.form_submit_button("🗑️ Excluir Produto", type="secondary")
@@ -4199,10 +5960,11 @@ else:
                                         cur_upp = conn_up_p.cursor()
                                         r_id_upp = int(id_p_ed) if db_tup == "postgres" else id_p_ed
                                         cur_upp.execute(
-                                            "UPDATE produtos SET codigo_barras = %s, codigo_produto = %s, nome = %s, unidade_padrao = %s WHERE id = %s" if db_tup == "postgres" else "UPDATE produtos SET codigo_barras = ?, codigo_produto = ?, nome = ?, unidade_padrao = ? WHERE id = ?",
-                                            (ep_cod_bar.strip(), ep_cod_prod.strip(), ep_nome.strip().upper(), ep_und, r_id_upp)
+                                            "UPDATE produtos SET codigo_barras = %s, codigo_produto = %s, nome = %s WHERE id = %s" if db_tup == "postgres" else "UPDATE produtos SET codigo_barras = ?, codigo_produto = ?, nome = ? WHERE id = ?",
+                                            (ep_cod_bar.strip(), ep_cod_prod.strip(), ep_nome.strip().upper(), r_id_upp)
                                         )
                                         conn_up_p.commit()
+                                        st.cache_data.clear()
                                         carregar_produtos_cached.clear()
                                         st.success("Produto atualizado com sucesso!")
                                         st.rerun()
@@ -4223,6 +5985,7 @@ else:
                                             (r_id_delp,)
                                         )
                                         conn_del_p.commit()
+                                        st.cache_data.clear()
                                         carregar_produtos_cached.clear()
                                         st.success("Produto excluído com sucesso!")
                                         st.rerun()
@@ -4253,6 +6016,7 @@ else:
                                     cursor = conn.cursor()
                                     cursor.execute("INSERT INTO fornecedores (codigo_fornecedor, cnpj, nome) VALUES (%s, %s, %s)" if db_type == "postgres" else "INSERT INTO fornecedores (codigo_fornecedor, cnpj, nome) VALUES (?, ?, ?)", (cod_forn_input.strip() if cod_forn_input else None, cnpj_forn_input.strip() if cnpj_forn_input else None, nome_forn_input.strip().upper()))
                                     conn.commit()
+                                    st.cache_data.clear()
                                     carregar_fornecedores_cached.clear()
                                     st.session_state["forn_form_suf"] += 1
                                     st.success("Fornecedor cadastrado!")
@@ -4300,6 +6064,7 @@ else:
                                         (ef_cod.strip(), ef_cnpj.strip(), ef_nome.strip().upper(), r_id_upf)
                                     )
                                     conn_up_f.commit()
+                                    st.cache_data.clear()
                                     carregar_fornecedores_cached.clear()
                                     st.success("Fornecedor atualizado com sucesso!")
                                     st.rerun()
@@ -4320,6 +6085,7 @@ else:
                                         (r_id_delf,)
                                     )
                                     conn_del_f.commit()
+                                    st.cache_data.clear()
                                     carregar_fornecedores_cached.clear()
                                     st.success("Fornecedor excluído com sucesso!")
                                     st.rerun()
@@ -4345,16 +6111,19 @@ else:
                 with u_col2: login_usr = st.text_input("Login / Usuário *", placeholder="", key=f"cu_login_{uf_suf}")
                 with u_col3: senha_usr = st.text_input("Senha *", type="password", placeholder="", key=f"cu_senha_{uf_suf}")
                 with u_col4: perfil_usr = st.selectbox("Perfil de Acesso", ["Conferente", "Auxiliar", "Gestor"], index=0, key=f"cu_perfil_{uf_suf}")
+                loja_usr = st.selectbox("Loja de Atuação do Usuário *", ["", "LOJA 02 NOVA CIDADE", "LOJA 03 TERRA NOVA", "LOJA 04 MANOA", "LOJA 05 ZUMBI", "LOJA 06 OSWALDO FROTA", "LOJA 07 MOSAICO"], key=f"cu_loja_{uf_suf}")
+                menus_usr = st.multiselect("Menus que este usuário poderá acessar", options=list(MENU_PERMISSOES_DISPONIVEIS.keys()), format_func=lambda x: MENU_PERMISSOES_DISPONIVEIS[x], default=list(MENU_PERMISSOES_DISPONIVEIS.keys()), key=f"cu_menus_{uf_suf}")
                 if st.form_submit_button("✅ Criar Usuário", type="primary"):
-                    if not nome_usr.strip() or not login_usr.strip() or not senha_usr.strip(): st.error("Preencha todos os campos.")
+                    if not nome_usr.strip() or not login_usr.strip() or not senha_usr.strip() or not menus_usr or (perfil_usr == "Conferente" and not loja_usr): st.error("Preencha os campos obrigatórios, selecione a loja do conferente e pelo menos um menu.")
                     else:
                         with spinner_supernova("Criando usuário..."):
                             conn, db_type = get_db_connection()
                             try:
                                 cursor = conn.cursor()
                                 senha_hash = gerar_hash_senha(senha_usr.strip())
-                                cursor.execute("INSERT INTO usuarios (nome, login, senha, perfil) VALUES (%s, %s, %s, %s)" if db_type == "postgres" else "INSERT INTO usuarios (nome, login, senha, perfil) VALUES (?, ?, ?, ?)", (nome_usr.strip(), login_usr.strip(), senha_hash, perfil_usr))
+                                cursor.execute("INSERT INTO usuarios (nome, login, senha, perfil, loja_atribuida, menus_permitidos) VALUES (%s, %s, %s, %s, %s, %s)" if db_type == "postgres" else "INSERT INTO usuarios (nome, login, senha, perfil, loja_atribuida, menus_permitidos) VALUES (?, ?, ?, ?, ?, ?)", (nome_usr.strip(), login_usr.strip(), senha_hash, perfil_usr, loja_usr.strip(), json.dumps(menus_usr, ensure_ascii=False)))
                                 conn.commit()
+                                st.cache_data.clear()
                                 st.session_state["usr_form_suf"] += 1
                                 st.success(f"Usuário {nome_usr} criado!")
                                 st.rerun()
@@ -4366,13 +6135,13 @@ else:
         st.markdown("---")
         conn, db_type = get_db_connection()
         try:
-            df_users = pd.read_sql_query("SELECT id, nome, login, perfil FROM usuarios ORDER BY id ASC", conn)
+            df_users = pd.read_sql_query("SELECT id, nome, login, perfil, loja_atribuida, menus_permitidos FROM usuarios ORDER BY id ASC", conn)
         finally:
             conn.close()
         if not df_users.empty:
             df_users_show = df_users.copy()
             df_users_show["ID"] = range(1, len(df_users_show) + 1)
-            st.dataframe(df_users_show[["ID", "nome", "login", "perfil"]].rename(columns={"nome": "Nome", "login": "Login", "perfil": "Perfil"}), use_container_width=True, hide_index=True, height=250)
+            st.dataframe(df_users_show[["ID", "nome", "login", "perfil", "loja_atribuida"]].rename(columns={"nome": "Nome", "login": "Login", "perfil": "Perfil", "loja_atribuida": "Loja de Atuação"}), use_container_width=True, hide_index=True, height=250)
 
             st.markdown("### ✏️ Editar ou Excluir Usuário")
             opcoes_edit_usr = [(row["id"], f"{row['nome']} (Login: {row['login']} | Perfil: {row['perfil']})") for _, row in df_users.iterrows()]
@@ -4388,6 +6157,15 @@ else:
                     perfis_disponiveis = ["Conferente", "Auxiliar", "Gestor"]
                     idx_perf = perfis_disponiveis.index(dados_u_atual["perfil"]) if dados_u_atual["perfil"] in perfis_disponiveis else 0
                     eu_perfil = st.selectbox("Perfil de Acesso", perfis_disponiveis, index=idx_perf)
+                    lojas_edit_usr = ["", "LOJA 02 NOVA CIDADE", "LOJA 03 TERRA NOVA", "LOJA 04 MANOA", "LOJA 05 ZUMBI", "LOJA 06 OSWALDO FROTA", "LOJA 07 MOSAICO"]
+                    loja_atual_usr = str(dados_u_atual.get("loja_atribuida", "") or "")
+                    idx_loja_usr = lojas_edit_usr.index(loja_atual_usr) if loja_atual_usr in lojas_edit_usr else 0
+                    eu_loja = st.selectbox("Loja de Atuação", lojas_edit_usr, index=idx_loja_usr)
+                    try:
+                        menus_usr_atual = json.loads(str(dados_u_atual.get("menus_permitidos", "") or "[]"))
+                    except Exception:
+                        menus_usr_atual = []
+                    menus_usr_edit = st.multiselect("Menus que este usuário poderá acessar", options=list(MENU_PERMISSOES_DISPONIVEIS.keys()), format_func=lambda x: MENU_PERMISSOES_DISPONIVEIS[x], default=[x for x in menus_usr_atual if x in MENU_PERMISSOES_DISPONIVEIS], key=f"edit_menus_usr_{id_u_ed}")
                     col_bu1, col_bu2 = st.columns(2)
                     with col_bu1: btn_salvar_usr = st.form_submit_button("💾 Salvar Alterações", type="primary")
                     with col_bu2: btn_excluir_usr = st.form_submit_button("🗑️ Excluir Usuário", type="secondary")
@@ -4398,18 +6176,23 @@ else:
                             try:
                                 cur_upu = conn_up_u.cursor()
                                 r_id_upu = int(id_u_ed) if db_tuu == "postgres" else id_u_ed
-                                if eu_senha.strip():
+                                if eu_perfil == "Conferente" and not eu_loja:
+                                    st.error("Selecione a loja de atuação do conferente.")
+                                elif not menus_usr_edit:
+                                    st.error("Selecione pelo menos um menu para o usuário.")
+                                elif eu_senha.strip():
                                     hash_nova_s = gerar_hash_senha(eu_senha.strip())
                                     cur_upu.execute(
-                                        "UPDATE usuarios SET nome = %s, login = %s, senha = %s, perfil = %s WHERE id = %s" if db_tuu == "postgres" else "UPDATE usuarios SET nome = ?, login = ?, senha = ?, perfil = ? WHERE id = ?",
-                                        (eu_nome.strip(), eu_login.strip(), hash_nova_s, eu_perfil, r_id_upu)
+                                        "UPDATE usuarios SET nome = %s, login = %s, senha = %s, perfil = %s, loja_atribuida = %s, menus_permitidos = %s WHERE id = %s" if db_tuu == "postgres" else "UPDATE usuarios SET nome = ?, login = ?, senha = ?, perfil = ?, loja_atribuida = ?, menus_permitidos = ? WHERE id = ?",
+                                        (eu_nome.strip(), eu_login.strip(), hash_nova_s, eu_perfil, eu_loja, json.dumps(menus_usr_edit, ensure_ascii=False), r_id_upu)
                                     )
                                 else:
                                     cur_upu.execute(
-                                        "UPDATE usuarios SET nome = %s, login = %s, perfil = %s WHERE id = %s" if db_tuu == "postgres" else "UPDATE usuarios SET nome = ?, login = ?, perfil = ? WHERE id = ?",
-                                        (eu_nome.strip(), eu_login.strip(), eu_perfil, r_id_upu)
+                                        "UPDATE usuarios SET nome = %s, login = %s, perfil = %s, loja_atribuida = %s, menus_permitidos = %s WHERE id = %s" if db_tuu == "postgres" else "UPDATE usuarios SET nome = ?, login = ?, perfil = ?, loja_atribuida = ?, menus_permitidos = ? WHERE id = ?",
+                                        (eu_nome.strip(), eu_login.strip(), eu_perfil, eu_loja, json.dumps(menus_usr_edit, ensure_ascii=False), r_id_upu)
                                     )
                                 conn_up_u.commit()
+                                st.cache_data.clear()
                                 st.success("Usuário atualizado com sucesso!")
                                 st.rerun()
                             except Exception as e:
@@ -4432,6 +6215,7 @@ else:
                                         (r_id_delu,)
                                     )
                                     conn_del_u.commit()
+                                    st.cache_data.clear()
                                     st.success("Usuário excluído com sucesso!")
                                     st.rerun()
                                 except Exception as e:
@@ -4441,6 +6225,9 @@ else:
                                     conn_del_u.close()
         else:
             st.info("Nenhum usuário cadastrado.")
+
+    if is_admin:
+        render_widget_flutuante_chatcontrol()
 
 st.markdown("""
 <div style="text-align: center; color: gray; font-size: 0.8em; margin-top: 30px; padding: 10px; border-top: 1px solid rgba(128,128,128,0.2);">
