@@ -1810,6 +1810,27 @@ def _codigo_barras_planilha(valor):
     return texto.strip()
 
 
+def _codigos_barras_equivalentes(codigo_a, codigo_b):
+    """Compara EANs exatos e variações causadas por zeros no Excel/UPC."""
+    a = str(codigo_a or "").strip()
+    b = str(codigo_b or "").strip()
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    variantes_a = {a}
+    variantes_b = {b}
+    if a.isdigit():
+        sem_zeros = a.lstrip("0")
+        if sem_zeros: variantes_a.add(sem_zeros)
+        if a.endswith("00") and len(a) > 2: variantes_a.add(a[:-2])
+    if b.isdigit():
+        sem_zeros = b.lstrip("0")
+        if sem_zeros: variantes_b.add(sem_zeros)
+        if b.endswith("00") and len(b) > 2: variantes_b.add(b[:-2])
+    return bool(variantes_a & variantes_b)
+
+
 @st.cache_data(ttl=300, show_spinner=False)
 def carregar_produtos_cached():
     produtos_excel = []
@@ -4070,7 +4091,7 @@ else:
                     _code_t = str(_prod_t[0] or "").strip().lower()
                     _bar_t = str(_prod_t[1] or "").strip().lower()
                     _desc_t = str(_prod_t[2] or "").strip().lower()
-                    if _query_t == _code_t or (_bar_t and _query_t == _bar_t) or _query_t in _desc_t:
+                    if _query_t == _code_t or (_bar_t and _codigos_barras_equivalentes(_query_t, _bar_t)) or _query_t in _desc_t:
                         _matches_t.append(_prod_t)
             if len(_matches_t) == 1:
                 st.session_state[_kp] = _matches_t[0]
@@ -4092,7 +4113,11 @@ else:
                 _scan_state=st.session_state.get(_scan_key_t,{})
                 _scan_code=_scan_state.get("scanned","") if isinstance(_scan_state,dict) else getattr(_scan_state,"scanned","")
                 if _scan_code: st.session_state[f"troca_prod_search_result_{sufixo_troca}"]=str(_scan_code).strip()
-            _render_camera_barcode_scanner(_scan_key_t,_troca_camera_scan_change)
+            _scan_result_t=_render_camera_barcode_scanner(_scan_key_t,_troca_camera_scan_change)
+            _scan_code_t=getattr(_scan_result_t,"scanned",None) if _scan_result_t is not None else None
+            if _scan_code_t and str(st.session_state.get(f"troca_prod_search_result_{sufixo_troca}","")) != str(_scan_code_t).strip():
+                st.session_state[f"troca_prod_search_result_{sufixo_troca}"]=str(_scan_code_t).strip()
+                st.rerun()
         if _kpc not in st.session_state: st.session_state[_kpc]=str(_prod_sel[0] or "") if _prod_sel else ""
         if _kpbar not in st.session_state: st.session_state[_kpbar]=str(_prod_sel[1] or "") if _prod_sel else ""
         # Código interno e barras são preenchidos a partir do produto selecionado,
@@ -4385,7 +4410,7 @@ else:
                         _code = str(_lab.split(" | ", 1)[0]).strip().lower()
                         _bar = str(prod_bar_dict.get(_lab, "")).strip().lower()
                         _desc = str(prod_dict[_lab][0] or "").strip().lower()
-                        if _qprod == _code or (_bar and _qprod == _bar) or _qprod in _desc:
+                        if _qprod == _code or (_bar and _codigos_barras_equivalentes(_qprod, _bar)) or _qprod in _desc:
                             _matches_rom.append(_lab)
                 if len(_matches_rom) == 1:
                     st.session_state[_prod_widget_key] = _matches_rom[0]
@@ -4405,7 +4430,11 @@ else:
                     _scan_state=st.session_state.get(_scan_key_rom,{})
                     _scan_code=_scan_state.get("scanned","") if isinstance(_scan_state,dict) else getattr(_scan_state,"scanned","")
                     if _scan_code: st.session_state[f"rom_prod_search_result_{k_suffix}_{i_suffix}"]=str(_scan_code).strip()
-                _render_camera_barcode_scanner(_scan_key_rom,_rom_camera_scan_change)
+                _scan_result_rom=_render_camera_barcode_scanner(_scan_key_rom,_rom_camera_scan_change)
+                _scan_code_rom=getattr(_scan_result_rom,"scanned",None) if _scan_result_rom is not None else None
+                if _scan_code_rom and str(st.session_state.get(f"rom_prod_search_result_{k_suffix}_{i_suffix}","")) != str(_scan_code_rom).strip():
+                    st.session_state[f"rom_prod_search_result_{k_suffix}_{i_suffix}"]=str(_scan_code_rom).strip()
+                    st.rerun()
             prod_nome_real = prod_dict[prod_label_sel][0] if prod_label_sel and prod_label_sel != "" and prod_dict else ""
             und_sel = prod_dict[prod_label_sel][1] if prod_label_sel and prod_label_sel != "" and prod_dict else "KG"
         with col_p2:
