@@ -4014,6 +4014,10 @@ else:
                     _desc_t = str(_prod_t[2] or "").strip().lower()
                     if _query_t == _code_t or (_bar_t and _query_t == _bar_t) or _query_t in _desc_t:
                         _matches_t.append(_prod_t)
+            if len(_matches_t) == 1:
+                st.session_state[_kp] = _matches_t[0]
+            elif _kp in st.session_state and st.session_state[_kp] not in _matches_t:
+                st.session_state[_kp] = None
             if _matches_t:
                 _prod_sel=st.selectbox("Resultados encontrados", [None]+_matches_t,
                     format_func=lambda x: "Selecione o produto..." if x is None else f"{x[2]} | Código: {x[0] or '—'} | Barras: {x[1] or '—'}",
@@ -4050,10 +4054,14 @@ else:
             if st.button("🗑️ Remover produto",key=f"troca_rem_{sufixo_troca}"): st.session_state["troca_itens_digitais"].pop(_ri); st.rerun()
         _obs_t=st.text_area("Observações",key=f"troca_obs_{sufixo_troca}")
         st.markdown("### Foto da operação")
-        st.caption("Registre uma foto da avaria ou da operação realizada. No celular, o botão pode abrir a câmera.")
-        _foto_operacao_t = st.camera_input("📷 Fotografar operação", key=f"troca_foto_{sufixo_troca}")
+        _foto_operacao_t = st.file_uploader(
+            "Anexar foto da avaria / operação",
+            type=["jpg", "jpeg", "png"],
+            accept_multiple_files=False,
+            key=f"troca_foto_{sufixo_troca}"
+        )
         if _foto_operacao_t:
-            st.image(_foto_operacao_t, caption="Foto da operação", use_container_width=True)
+            st.image(_foto_operacao_t, caption="Foto anexada", use_container_width=True)
         st.markdown("### Assinaturas digitais")
         _as1,_as2=st.columns(2)
         with _as1:
@@ -4322,6 +4330,10 @@ else:
                         _desc = str(prod_dict[_lab][0] or "").strip().lower()
                         if _qprod == _code or (_bar and _qprod == _bar) or _qprod in _desc:
                             _matches_rom.append(_lab)
+                if len(_matches_rom) == 1:
+                    st.session_state[_prod_widget_key] = _matches_rom[0]
+                elif _prod_widget_key in st.session_state and st.session_state[_prod_widget_key] not in _matches_rom:
+                    st.session_state[_prod_widget_key] = ""
                 if _matches_rom:
                     prod_label_sel = st.selectbox("Resultados encontrados", options=[""] + _matches_rom, index=0, placeholder="Selecione o produto...", key=_prod_widget_key)
                 elif _qprod:
