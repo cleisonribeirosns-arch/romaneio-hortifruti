@@ -494,17 +494,46 @@ st.markdown("""
     -webkit-text-fill-color: #d0d4d8 !important;
     opacity: 1 !important;
   }
+  /* Botões de navegação e ações: não permitir texto branco sobre botão branco */
+  .stApp [data-testid="stButton"] button,
+  .stApp [data-testid="stDownloadButton"] button,
+  .stApp button[kind="secondary"],
+  .stApp button[data-testid*="baseButton-secondary"] {
+    background-color: #343a40 !important;
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+    border: 1px solid #687078 !important;
+    opacity: 1 !important;
+  }
+  .stApp [data-testid="stButton"] button p,
+  .stApp [data-testid="stButton"] button span,
+  .stApp [data-testid="stDownloadButton"] button p,
+  .stApp [data-testid="stDownloadButton"] button span {
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+  }
   /* Campo de data no iOS/Android: manter valor e calendário legíveis */
-  .stApp [data-testid="stDateInput"] input,
+  .stApp [data-testid="stDateInput"],
+  .stApp [data-testid="stDateInput"] > div,
+  .stApp [data-testid="stDateInput"] [data-baseweb="input"],
   .stApp [data-testid="stDateInput"] [data-baseweb="input"] > div,
-  .stApp input[type="date"],
-  .stApp input[type="text"][data-testid*="date"] {
+  .stApp [data-testid="stDateInput"] input,
+  .stApp [data-testid="stDateInput"] input[type="text"],
+  .stApp input[type="date"] {
+    background: #343a40 !important;
     background-color: #343a40 !important;
     color: #ffffff !important;
     -webkit-text-fill-color: #ffffff !important;
     color-scheme: dark !important;
     border-color: #687078 !important;
     opacity: 1 !important;
+  }
+  .stApp [data-testid="stDateInput"] * {
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+  }
+  .stApp [data-testid="stDateInput"] [data-baseweb="input"] div {
+    background-color: #343a40 !important;
   }
   .stApp [data-testid="stDateInput"] input::-webkit-datetime-edit,
   .stApp [data-testid="stDateInput"] input::-webkit-datetime-edit-fields-wrapper,
@@ -3937,13 +3966,14 @@ else:
         _kf = f"troca_forn_sel_{sufixo_troca}"; _kfc = f"troca_forn_cod_{sufixo_troca}"
         def _troca_forn_change():
             _v = st.session_state.get(_kf); st.session_state[_kfc] = str(_v[1] or "") if _v else ""
-        _forn_sel = st.selectbox("Fornecedor cadastrado", [None] + list(_forns_t),
-            format_func=lambda x: "Selecione o fornecedor..." if x is None else f"{x[0]} | Código do fornecedor: {x[1] or 'Não informado'}",
-            key=_kf, on_change=_troca_forn_change)
+        _forn_sel = st.selectbox(
+            "Pesquisar fornecedor (nome ou código)",
+            [None] + list(_forns_t),
+            format_func=lambda x: "Digite nome ou código para localizar..." if x is None else f"{x[0]} | {x[1] or ''}",
+            key=_kf, on_change=_troca_forn_change
+        )
         if _kfc not in st.session_state: st.session_state[_kfc] = str(_forn_sel[1] or "") if _forn_sel else ""
-        _cf1,_cf2=st.columns([2,1])
-        with _cf1: st.text_input("Fornecedor selecionado", value=_forn_sel[0] if _forn_sel else "", disabled=True, key=f"troca_forn_show_{sufixo_troca}")
-        with _cf2: st.text_input("Código do Fornecedor", key=_kfc, disabled=True)
+        # Nome e código ficam no próprio seletor; os valores seguem disponíveis para salvar.
 
         st.markdown("### Produtos avariados para troca")
         _prods_t = carregar_produtos_cached()
@@ -3958,35 +3988,49 @@ else:
         with _troca_scan_col:
             components.html("""
             <div style="font-family:sans-serif;padding:0 0 4px;">
-              <button id="hc-troca-scan" style="width:100%;min-height:42px;padding:7px 5px;border:1px solid #687078;border-radius:8px;background:#343a40;color:#fff;font-weight:600;font-size:13px;">📷 Escanear</button>
-              <input id="hc-troca-file" type="file" accept="image/*" capture="environment" style="display:none">
-              <div id="hc-troca-status" style="font-size:11px;line-height:1.2;color:#9ca3af;margin-top:3px;"></div>
+              <button id="hc-troca-live" style="width:100%;min-height:42px;padding:7px 4px;border:1px solid #687078;border-radius:8px;background:#343a40;color:#fff;font-weight:600;font-size:13px;">📷 Scan</button>
+              <video id="hc-troca-video" playsinline muted style="display:none;width:100%;max-height:150px;object-fit:cover;border-radius:8px;margin-top:5px;"></video>
+              <div id="hc-troca-status" style="font-size:11px;line-height:1.2;color:#9ca3af;margin-top:3px;">Leitura automática</div>
             </div>
             <script>
             (function(){
-              const btn=document.getElementById("hc-troca-scan"),file=document.getElementById("hc-troca-file"),status=document.getElementById("hc-troca-status");
-              btn.addEventListener("click",()=>file.click());
-              file.addEventListener("change",async()=>{
-                const img=file.files&&file.files[0];if(!img)return;
+              const btn=document.getElementById("hc-troca-live"),video=document.getElementById("hc-troca-video"),status=document.getElementById("hc-troca-status");
+              let stream=null,active=false,detector=null,raf=0,last="";
+              async function scan(){
+                if(!active)return;
                 try{
-                  if(!("BarcodeDetector" in window)){status.textContent="Leitura não suportada neste navegador.";return;}
-                  const detector=new BarcodeDetector({formats:["ean_13","ean_8","upc_a","upc_e","code_128","code_39","itf"]});
-                  const bitmap=await createImageBitmap(img),codes=await detector.detect(bitmap);bitmap.close();
-                  if(!codes.length){status.textContent="Código não identificado. Tente novamente.";return;}
-                  const value=codes[0].rawValue,input=window.parent.document.querySelector('input[aria-label="Produto cadastrado (código / barras / descrição)"]');
-                  if(input){input.focus();const setter=Object.getOwnPropertyDescriptor(window.parent.HTMLInputElement.prototype,"value").set;setter.call(input,value);input.dispatchEvent(new window.parent.Event("input",{bubbles:true}));input.dispatchEvent(new window.parent.Event("change",{bubbles:true}));input.dispatchEvent(new window.parent.KeyboardEvent("keydown",{key:"Enter",code:"Enter",bubbles:true}));status.textContent="Lido: "+value;}
-                  else status.textContent="Campo de produto não encontrado.";
-                }catch(e){status.textContent="Não foi possível ler a imagem. Confira a permissão da câmera.";}
-                file.value="";
+                  if(video.readyState>=2){
+                    const codes=await detector.detect(video);
+                    if(codes.length&&codes[0].rawValue){
+                      const value=codes[0].rawValue;
+                      if(value!==last){
+                        last=value;const input=window.parent.document.querySelector('input[aria-label="Produto cadastrado (código / barras / descrição)"]');
+                        if(input){input.focus();const setter=Object.getOwnPropertyDescriptor(window.parent.HTMLInputElement.prototype,"value").set;setter.call(input,value);input.dispatchEvent(new window.parent.Event("input",{bubbles:true}));input.dispatchEvent(new window.parent.Event("change",{bubbles:true}));input.dispatchEvent(new window.parent.KeyboardEvent("keydown",{key:"Enter",code:"Enter",bubbles:true}));status.textContent="Código lido: "+value;}
+                      }
+                      stop();return;
+                    }
+                  }
+                }catch(e){}
+                raf=requestAnimationFrame(scan);
+              }
+              function stop(){active=false;if(raf)cancelAnimationFrame(raf);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;video.style.display="none";btn.textContent="📷 Scan";}
+              btn.addEventListener("click",async()=>{
+                if(active){stop();return;}
+                try{
+                  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error("camera unavailable");
+                  if(!("BarcodeDetector" in window)){status.textContent="Este navegador não oferece leitura automática. Atualize o Chrome.";return;}
+                  detector=new BarcodeDetector({formats:["ean_13","ean_8","upc_a","upc_e","code_128","code_39","itf"]});
+                  stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}}});
+                  video.srcObject=stream;video.style.display="block";await video.play();active=true;last="";btn.textContent="⏹ Parar";status.textContent="Aponte para o código; leitura automática.";scan();
+                }catch(e){status.textContent="Câmera bloqueada ou sem permissão. Autorize a câmera nas configurações do navegador.";stop();}
               });
             })();
             </script>
-            """, height=78)
+            """, height=205)
         if _kpc not in st.session_state: st.session_state[_kpc]=str(_prod_sel[0] or "") if _prod_sel else ""
         if _kpbar not in st.session_state: st.session_state[_kpbar]=str(_prod_sel[1] or "") if _prod_sel else ""
-        _cp1,_cp2=st.columns(2)
-        with _cp1: st.text_input("Código do Produto",key=_kpc,disabled=True)
-        with _cp2: st.text_input("Código de Barras",key=_kpbar,disabled=True)
+        # Código interno e barras são preenchidos a partir do produto selecionado,
+        # sem campos visuais redundantes.
         _unit=str(_prod_sel[3] or "UN").upper() if _prod_sel else "UN"
         _un=_unit
         _qtd=st.number_input("Quantidade",min_value=0.001,value=1.0,step=1.0,key=f"troca_qtd_{sufixo_troca}")
@@ -4211,9 +4255,8 @@ else:
                     key=f"sel_forn_{k_suffix}",
                     on_change=atualizar_por_select
                 )
-                if f"in_cod_forn_{k_suffix}" not in st.session_state:
-                    st.session_state[f"in_cod_forn_{k_suffix}"] = st.session_state[f"val_cod_forn_{k_suffix}"]
-                cod_fornecedor = st.text_input("Código do Fornecedor", key=f"in_cod_forn_{k_suffix}", disabled=True)
+                # Código vem automaticamente do fornecedor selecionado; não exibir campo duplicado.
+                cod_fornecedor = st.session_state.get(f"val_cod_forn_{k_suffix}", "")
 
             col_tel1, col_tel2 = st.columns([2, 2])
             with col_tel1:
@@ -4252,30 +4295,45 @@ else:
             with _scan_col:
                 components.html("""
                 <div style="font-family:sans-serif;padding:0 0 4px;">
-                  <button id="hc-rom-scan" style="width:100%;min-height:42px;padding:7px 5px;border:1px solid #687078;border-radius:8px;background:#343a40;color:#fff;font-weight:600;font-size:13px;">📷 Escanear</button>
-                  <input id="hc-rom-file" type="file" accept="image/*" capture="environment" style="display:none">
-                  <div id="hc-rom-status" style="font-size:11px;line-height:1.2;color:#9ca3af;margin-top:3px;"></div>
+                  <button id="hc-rom-live" style="width:100%;min-height:42px;padding:7px 4px;border:1px solid #687078;border-radius:8px;background:#343a40;color:#fff;font-weight:600;font-size:13px;">📷 Scan</button>
+                  <video id="hc-rom-video" playsinline muted style="display:none;width:100%;max-height:150px;object-fit:cover;border-radius:8px;margin-top:5px;"></video>
+                  <div id="hc-rom-status" style="font-size:11px;line-height:1.2;color:#9ca3af;margin-top:3px;">Leitura automática</div>
                 </div>
                 <script>
                 (function(){
-                  const btn=document.getElementById("hc-rom-scan"),file=document.getElementById("hc-rom-file"),status=document.getElementById("hc-rom-status");
-                  btn.addEventListener("click",()=>file.click());
-                  file.addEventListener("change",async()=>{
-                    const img=file.files&&file.files[0];if(!img)return;
+                  const btn=document.getElementById("hc-rom-live"),video=document.getElementById("hc-rom-video"),status=document.getElementById("hc-rom-status");
+                  let stream=null,active=false,detector=null,raf=0,last="";
+                  async function scan(){
+                    if(!active)return;
                     try{
-                      if(!("BarcodeDetector" in window)){status.textContent="Leitura não suportada neste navegador.";return;}
-                      const detector=new BarcodeDetector({formats:["ean_13","ean_8","upc_a","upc_e","code_128","code_39","itf"]});
-                      const bitmap=await createImageBitmap(img),codes=await detector.detect(bitmap);bitmap.close();
-                      if(!codes.length){status.textContent="Código não identificado. Tente novamente.";return;}
-                      const value=codes[0].rawValue,doc=window.parent.document,input=doc.querySelector('input[aria-label="Produto / Código / Barras"]');
-                      if(input){input.focus();const setter=Object.getOwnPropertyDescriptor(window.parent.HTMLInputElement.prototype,"value").set;setter.call(input,value);input.dispatchEvent(new window.parent.Event("input",{bubbles:true}));input.dispatchEvent(new window.parent.Event("change",{bubbles:true}));input.dispatchEvent(new window.parent.KeyboardEvent("keydown",{key:"Enter",code:"Enter",bubbles:true}));status.textContent="Lido: "+value;}
-                      else status.textContent="Campo de produto não encontrado.";
-                    }catch(e){status.textContent="Não foi possível ler a imagem. Confira a permissão da câmera.";}
-                    file.value="";
+                      if(video.readyState>=2){
+                        const codes=await detector.detect(video);
+                        if(codes.length&&codes[0].rawValue){
+                          const value=codes[0].rawValue;
+                          if(value!==last){
+                            last=value;const input=window.parent.document.querySelector('input[aria-label="Produto / Código / Barras"]');
+                            if(input){input.focus();const setter=Object.getOwnPropertyDescriptor(window.parent.HTMLInputElement.prototype,"value").set;setter.call(input,value);input.dispatchEvent(new window.parent.Event("input",{bubbles:true}));input.dispatchEvent(new window.parent.Event("change",{bubbles:true}));input.dispatchEvent(new window.parent.KeyboardEvent("keydown",{key:"Enter",code:"Enter",bubbles:true}));status.textContent="Código lido: "+value;}
+                          }
+                          stop();return;
+                        }
+                      }
+                    }catch(e){}
+                    raf=requestAnimationFrame(scan);
+                  }
+                  function stop(){active=false;if(raf)cancelAnimationFrame(raf);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;video.style.display="none";btn.textContent="📷 Scan";}
+                  btn.addEventListener("click",async()=>{
+                    if(active){stop();return;}
+                    try{
+                      if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error("camera unavailable");
+                      if(!("BarcodeDetector" in window)){status.textContent="Este navegador não oferece leitura automática. Atualize o Chrome.";return;}
+                      detector=new BarcodeDetector({formats:["ean_13","ean_8","upc_a","upc_e","code_128","code_39","itf"]});
+                      stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}}});
+                      video.srcObject=stream;video.style.display="block";await video.play();active=true;last="";btn.textContent="⏹ Parar";status.textContent="Aponte para o código; leitura automática.";scan();
+                    }catch(e){status.textContent="Câmera bloqueada ou sem permissão. Autorize a câmera nas configurações do navegador.";stop();}
                   });
                 })();
                 </script>
-                """, height=78)
+                """, height=205)
             prod_nome_real = prod_dict[prod_label_sel][0] if prod_label_sel and prod_label_sel != "" and prod_dict else ""
             und_sel = prod_dict[prod_label_sel][1] if prod_label_sel and prod_label_sel != "" and prod_dict else "KG"
             prod_nome_real = prod_dict[prod_label_sel][0] if prod_label_sel and prod_label_sel != "" and prod_dict else ""
