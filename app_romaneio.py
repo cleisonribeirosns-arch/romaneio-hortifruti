@@ -30,8 +30,17 @@ try:
             name="horticontrol_camera_barcode_scanner",
             html="""<div class="barcode-scanner"><video playsinline muted></video><div class="scanner-actions"><button class="start-scan" type="button">📷 Abrir câmera e escanear</button><button class="stop-scan" type="button" hidden>Parar</button></div><div class="scanner-status">Aponte a câmera para o código de barras.</div></div>""",
             css="""
-.barcode-scanner{
-font-family:var(--st-font);color:var(--st-text-color)}.barcode-scanner video{display:none;width:100%;max-height:260px;object-fit:cover;border-radius:8px;background:#111}.barcode-scanner.active video{display:block}.scanner-actions{display:flex;gap:8px;margin:4px 0}.scanner-actions button{border:1px solid var(--st-primary-color);border-radius:8px;padding:8px 12px;background:transparent;color:var(--st-text-color);font:inherit;cursor:pointer}.scanner-actions .start-scan{background:var(--st-primary-color);color:white}.scanner-status{font-size:.85rem;opacity:.8}""",
+.barcode-scanner{font-family:var(--st-font);color:var(--st-text-color)}
+.barcode-scanner video{display:none;width:100%;max-height:260px;object-fit:cover;border-radius:8px;background:#111}
+.barcode-scanner.active{position:fixed;inset:0;z-index:999999;background:#090909;display:flex;flex-direction:column;justify-content:center;box-sizing:border-box;padding:20px;color:#fff}
+.barcode-scanner.active video{display:block;width:100%;height:70vh;max-height:none;object-fit:contain;border-radius:8px}
+.barcode-scanner.active:after{content:"";position:absolute;left:9%;right:9%;top:38%;height:24%;border:2px solid #20d67a;border-radius:10px;pointer-events:none}
+.scanner-actions{display:flex;gap:8px;margin:4px 0}
+.barcode-scanner.active .scanner-actions{position:absolute;top:max(12px,env(safe-area-inset-top));right:16px;z-index:2}
+.scanner-actions button{border:1px solid var(--st-primary-color);border-radius:8px;padding:10px 14px;background:#111;color:#fff;font:inherit;cursor:pointer}
+.scanner-actions .start-scan{background:var(--st-primary-color);color:white}
+.scanner-status{font-size:.95rem;opacity:.95}
+.barcode-scanner.active .scanner-status{text-align:center;color:#fff;font-size:1rem;margin-top:18px}""",
             js="""
 export default function({parentElement,setTriggerValue}){
 const root=parentElement.querySelector('.barcode-scanner');
