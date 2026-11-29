@@ -21,6 +21,25 @@ from urllib.parse import quote
 # ---------------------------------------------------------
 # SISTEMA DE SEGURANÇA E HASH DE SENHAS
 # ---------------------------------------------------------
+# Leitor de código de barras pela câmera do navegador (Chrome/Android, em HTTPS).
+_CAMERA_BARCODE_COMPONENT = None
+try:
+    if hasattr(st, "components") and hasattr(st.components, "v2"):
+        _CAMERA_BARCODE_COMPONENT = st.components.v2.component(
+            name="horticontrol_camera_barcode_scanner",
+            html="""<div class="barcode-scanner"><video playsinline muted></video><div class="scanner-actions"><button class="start-scan" type="button">📷 Abrir câmera e escanear</button><button class="stop-scan" type="button" hidden>Parar</button></div><div class="scanner-status">Aponte a câmera para o código de barras.</div></div>""",
+            css=""".barcode-scanner{font-family:var(--st-font);color:var(--st-text-color)}.barcode-scanner video{display:none;width:100%;max-height:260px;object-fit:cover;border-radius:8px;background:#111}.barcode-scanner.active video{display:block}.scanner-actions{display:flex;gap:8px;margin:4px 0}.scanner-actions button{border:1px solid var(--st-primary-color);border-radius:8px;padding:8px 12px;background:transparent;color:var(--st-text-color);font:inherit;cursor:pointer}.scanner-actions .start-scan{background:var(--st-primary-color);color:white}.scanner-status{font-size:.85rem;opacity:.8}""",
+            js="""export default function({parentElement,setTriggerValue}){const root=parentElement.querySelector('.barcode-scanner');const video=root.querySelector('video');const start=root.querySelector('.start-scan');const stop=root.querySelector('.stop-scan');const status=root.querySelector('.scanner-status');let stream=null,timer=null,detector=null,controls=null,active=false;async function halt(){active=false;if(timer){clearTimeout(timer);timer=null}if(controls){controls.stop();controls=null}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}video.srcObject=null;root.classList.remove('active');start.hidden=false;stop.hidden=true}async function scan(){if(!active)return;try{const hits=await detector.detect(video);if(hits.length&&hits[0].rawValue){status.textContent='Código lido: '+hits[0].rawValue;setTriggerValue('scanned',hits[0].rawValue);await halt();return}}catch(e){}timer=setTimeout(scan,180)}start.onclick=async()=>{try{if(!('BarcodeDetector'in window)){status.textContent='Carregando leitor de código de barras...';const ZX=await import('https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/+esm');const reader=new ZX.BrowserMultiFormatReader();root.classList.add('active');start.hidden=true;stop.hidden=false;controls=await reader.decodeFromConstraints({video:{facingMode:'environment'}},video,(result,error)=>{if(result){const code=result.getText();status.textContent='Código lido: '+code;setTriggerValue('scanned',code);if(controls){controls.stop();controls=null}root.classList.remove('active');start.hidden=false;stop.hidden=true}});status.textContent='Centralize o código de barras na imagem.';return}let formats=await BarcodeDetector.getSupportedFormats();formats=formats.filter(x=>['ean_13','ean_8','upc_a','upc_e','code_128','itf'].includes(x));detector=new BarcodeDetector({formats});stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});video.srcObject=stream;await video.play();active=true;root.classList.add('active');start.hidden=true;stop.hidden=false;status.textContent='Centralize o código de barras na imagem.';scan()}catch(e){status.textContent='Não foi possível abrir a câmera. Verifique a permissão do navegador e use o app em HTTPS.';await halt()}};stop.onclick=()=>{status.textContent='Leitura pausada.';halt()};return()=>{halt()}}""",
+        )
+except Exception:
+    _CAMERA_BARCODE_COMPONENT = None
+
+def _render_camera_barcode_scanner(component_key, on_scanned_change):
+    if _CAMERA_BARCODE_COMPONENT is None:
+        st.warning("A leitura pela câmera requer uma versão do Streamlit com componentes v2 e navegador compatível. Use Chrome atualizado em HTTPS.")
+        return None
+    return _CAMERA_BARCODE_COMPONENT(key=component_key, default={"scanned": ""}, on_scanned_change=on_scanned_change)
+
 def gerar_hash_senha(senha: str) -> str:
     salt = "SuperNovaHortiControlSalt2026"
     return hashlib.sha256((salt + senha).encode('utf-8')).hexdigest()
@@ -3998,7 +4017,7 @@ else:
         _kp=f"troca_prod_sel_{sufixo_troca}"; _kpc=f"troca_prod_cod_{sufixo_troca}"; _kpbar=f"troca_prod_bar_{sufixo_troca}"
         def _troca_prod_change():
             _v=st.session_state.get(_kp); st.session_state[_kpc]=str(_v[0] or "") if _v else ""; st.session_state[_kpbar]=str(_v[1] or "") if _v else ""
-        _troca_prod_col, _troca_scan_col = st.columns([5, 1], vertical_alignment="bottom")
+        _troca_prod_col, _troca_scan_col = st.columns([3, 2], vertical_alignment="bottom")
         with _troca_prod_col:
             with st.form(key=f"troca_prod_search_form_{sufixo_troca}"):
                 _q_prod_t = st.text_input("Buscar produto por código ou descrição", key=f"troca_prod_search_{sufixo_troca}", placeholder="Digite código exato ou parte da descrição...")
@@ -4029,13 +4048,12 @@ else:
                 st.caption("Digite a pesquisa e pressione Enter ou Pesquisar para listar os produtos.")
                 _prod_sel=None
         with _troca_scan_col:
-            st.caption("Coletor")
-            def _troca_scanner_enter():
-                _vscan_t = str(st.session_state.get(f"troca_scanner_input_{sufixo_troca}", "")).strip()
-                if _vscan_t: st.session_state[f"troca_prod_search_result_{sufixo_troca}"] = _vscan_t
-            st.text_input("Código bipado", key=f"troca_scanner_input_{sufixo_troca}", placeholder="Bipe aqui", label_visibility="collapsed", on_change=_troca_scanner_enter)
-            _scan_value_t = st.session_state.get(f"troca_scanner_input_{sufixo_troca}", "").strip()
-            if _scan_value_t: st.caption("Código recebido; confira o resultado da pesquisa.")
+            _scan_key_t=f"troca_camera_scan_{sufixo_troca}"
+            def _troca_camera_scan_change():
+                _scan_state=st.session_state.get(_scan_key_t,{})
+                _scan_code=_scan_state.get("scanned","") if isinstance(_scan_state,dict) else getattr(_scan_state,"scanned","")
+                if _scan_code: st.session_state[f"troca_prod_search_result_{sufixo_troca}"]=str(_scan_code).strip()
+            _render_camera_barcode_scanner(_scan_key_t,_troca_camera_scan_change)
         if _kpc not in st.session_state: st.session_state[_kpc]=str(_prod_sel[0] or "") if _prod_sel else ""
         if _kpbar not in st.session_state: st.session_state[_kpbar]=str(_prod_sel[1] or "") if _prod_sel else ""
         # Código interno e barras são preenchidos a partir do produto selecionado,
@@ -4314,7 +4332,7 @@ else:
         with col_p1:
             _barcode_key = f"rom_barcode_{k_suffix}_{i_suffix}"
             _prod_widget_key = f"prod_sel_{k_suffix}_{i_suffix}"
-            _prod_col, _scan_col = st.columns([5, 1], vertical_alignment="bottom")
+            _prod_col, _scan_col = st.columns([3, 2], vertical_alignment="bottom")
             with _prod_col:
                 with st.form(key=f"rom_prod_search_form_{k_suffix}_{i_suffix}"):
                     _search_prod = st.text_input("Buscar produto por código ou descrição", key=f"rom_prod_search_{k_suffix}_{i_suffix}", placeholder="Digite código exato ou parte da descrição...")
@@ -4343,13 +4361,12 @@ else:
                     st.caption("Digite a pesquisa e pressione Enter ou Pesquisar para listar os produtos.")
                     prod_label_sel = ""
             with _scan_col:
-                st.caption("Coletor")
-                def _rom_scanner_enter():
-                    _vscan = str(st.session_state.get(f"rom_scanner_input_{k_suffix}_{i_suffix}", "")).strip()
-                    if _vscan: st.session_state[f"rom_prod_search_result_{k_suffix}_{i_suffix}"] = _vscan
-                st.text_input("Código bipado", key=f"rom_scanner_input_{k_suffix}_{i_suffix}", placeholder="Bipe aqui", label_visibility="collapsed", on_change=_rom_scanner_enter)
-                _scan_value_rom = st.session_state.get(f"rom_scanner_input_{k_suffix}_{i_suffix}", "").strip()
-                if _scan_value_rom: st.caption("Código recebido; confira o resultado da pesquisa.")
+                _scan_key_rom=f"rom_camera_scan_{k_suffix}_{i_suffix}"
+                def _rom_camera_scan_change():
+                    _scan_state=st.session_state.get(_scan_key_rom,{})
+                    _scan_code=_scan_state.get("scanned","") if isinstance(_scan_state,dict) else getattr(_scan_state,"scanned","")
+                    if _scan_code: st.session_state[f"rom_prod_search_result_{k_suffix}_{i_suffix}"]=str(_scan_code).strip()
+                _render_camera_barcode_scanner(_scan_key_rom,_rom_camera_scan_change)
             prod_nome_real = prod_dict[prod_label_sel][0] if prod_label_sel and prod_label_sel != "" and prod_dict else ""
             und_sel = prod_dict[prod_label_sel][1] if prod_label_sel and prod_label_sel != "" and prod_dict else "KG"
         with col_p2:
