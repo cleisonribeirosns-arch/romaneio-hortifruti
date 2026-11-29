@@ -23,6 +23,7 @@ from urllib.parse import quote
 # ---------------------------------------------------------
 # Leitor de código de barras pela câmera do navegador (Chrome/Android, em HTTPS).
 _CAMERA_BARCODE_COMPONENT = None
+_CAMERA_BARCODE_ERROR = ""
 try:
     if hasattr(st, "components") and hasattr(st.components, "v2"):
         _CAMERA_BARCODE_COMPONENT = st.components.v2.component(
@@ -31,12 +32,13 @@ try:
             css=""".barcode-scanner{font-family:var(--st-font);color:var(--st-text-color)}.barcode-scanner video{display:none;width:100%;max-height:260px;object-fit:cover;border-radius:8px;background:#111}.barcode-scanner.active video{display:block}.scanner-actions{display:flex;gap:8px;margin:4px 0}.scanner-actions button{border:1px solid var(--st-primary-color);border-radius:8px;padding:8px 12px;background:transparent;color:var(--st-text-color);font:inherit;cursor:pointer}.scanner-actions .start-scan{background:var(--st-primary-color);color:white}.scanner-status{font-size:.85rem;opacity:.8}""",
             js="""export default function({parentElement,setTriggerValue}){const root=parentElement.querySelector('.barcode-scanner');const video=root.querySelector('video');const start=root.querySelector('.start-scan');const stop=root.querySelector('.stop-scan');const status=root.querySelector('.scanner-status');let stream=null,timer=null,detector=null,controls=null,active=false;async function halt(){active=false;if(timer){clearTimeout(timer);timer=null}if(controls){controls.stop();controls=null}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}video.srcObject=null;root.classList.remove('active');start.hidden=false;stop.hidden=true}async function scan(){if(!active)return;try{const hits=await detector.detect(video);if(hits.length&&hits[0].rawValue){status.textContent='Código lido: '+hits[0].rawValue;setTriggerValue('scanned',hits[0].rawValue);await halt();return}}catch(e){}timer=setTimeout(scan,180)}start.onclick=async()=>{try{if(!('BarcodeDetector'in window)){status.textContent='Carregando leitor de código de barras...';const ZX=await import('https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/+esm');const reader=new ZX.BrowserMultiFormatReader();root.classList.add('active');start.hidden=true;stop.hidden=false;controls=await reader.decodeFromConstraints({video:{facingMode:'environment'}},video,(result,error)=>{if(result){const code=result.getText();status.textContent='Código lido: '+code;setTriggerValue('scanned',code);if(controls){controls.stop();controls=null}root.classList.remove('active');start.hidden=false;stop.hidden=true}});status.textContent='Centralize o código de barras na imagem.';return}let formats=await BarcodeDetector.getSupportedFormats();formats=formats.filter(x=>['ean_13','ean_8','upc_a','upc_e','code_128','itf'].includes(x));detector=new BarcodeDetector({formats});stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});video.srcObject=stream;await video.play();active=true;root.classList.add('active');start.hidden=true;stop.hidden=false;status.textContent='Centralize o código de barras na imagem.';scan()}catch(e){status.textContent='Não foi possível abrir a câmera. Verifique a permissão do navegador e use o app em HTTPS.';await halt()}};stop.onclick=()=>{status.textContent='Leitura pausada.';halt()};return()=>{halt()}}""",
         )
-except Exception:
+except Exception as _camera_barcode_exc:
     _CAMERA_BARCODE_COMPONENT = None
+    _CAMERA_BARCODE_ERROR = repr(_camera_barcode_exc)
 
 def _render_camera_barcode_scanner(component_key, on_scanned_change):
     if _CAMERA_BARCODE_COMPONENT is None:
-        st.warning("A leitura pela câmera requer uma versão do Streamlit com componentes v2 e navegador compatível. Use Chrome atualizado em HTTPS.")
+        st.warning(f"Leitor de câmera indisponível. Streamlit carregado: {st.__version__}. Componentes v2: {hasattr(st.components, 'v2')}. Erro ao iniciar: {_CAMERA_BARCODE_ERROR or 'API v2 não encontrada'}. Atualize o Streamlit e reinicie o app; o navegador deve permitir acesso à câmera em HTTPS.")
         return None
     return _CAMERA_BARCODE_COMPONENT(key=component_key, default={"scanned": ""}, on_scanned_change=on_scanned_change)
 
