@@ -4232,7 +4232,7 @@ else:
                 try: _conn_c.rollback()
                 except Exception: pass
             try:
-                _df_t=pd.read_sql_query("SELECT id,numero_controle,data_operacao,setor_loja,fornecedor,codigo_fornecedor,conferente,observacoes,status,foto_operacao_b64 FROM troca_avarias ORDER BY id DESC",_conn_c)
+                _df_t=pd.read_sql_query("SELECT id,numero_controle,data_operacao,setor_loja,fornecedor,codigo_fornecedor,conferente,observacoes,status,foto_operacao_b64,assinatura_responsavel_b64,assinatura_fornecedor_b64 FROM troca_avarias ORDER BY id DESC",_conn_c)
             except Exception:
                 try: _conn_c.rollback()
                 except Exception: pass
@@ -4269,6 +4269,36 @@ else:
                     _df_i=pd.read_sql_query(_q_i,_conn_i,params=(_idc,))
                 finally: _conn_i.close()
                 if not _df_i.empty: st.dataframe(_df_i.rename(columns={"codigo_produto":"Código","descricao_produto":"Produto","quantidade":"Quantidade","unidade":"Unidade"}),use_container_width=True,hide_index=True)
+                _dados_pdf_consulta = {
+                    "numero": str(_rowc["numero_controle"]),
+                    "data": str(_rowc["data_operacao"]),
+                    "setor": str(_rowc["setor_loja"]),
+                    "fornecedor": str(_rowc["fornecedor"]),
+                    "observacoes": _rowc["observacoes"] or "",
+                }
+                _itens_pdf_consulta = [
+                    {
+                        "codigo": str(_item_pdf["codigo_produto"] or ""),
+                        "descricao": str(_item_pdf["descricao_produto"] or ""),
+                        "quantidade": float(_item_pdf["quantidade"] or 0),
+                        "unidade": str(_item_pdf["unidade"] or ""),
+                    }
+                    for _, _item_pdf in _df_i.iterrows()
+                ]
+                _pdf_consulta_bytes = _pdf_termo_troca(
+                    _dados_pdf_consulta,
+                    _itens_pdf_consulta,
+                    _rowc.get("assinatura_responsavel_b64") or "",
+                    _rowc.get("assinatura_fornecedor_b64") or "",
+                )
+                _nome_pdf_consulta = re.sub(r"[^A-Za-z0-9_-]", "-", _dados_pdf_consulta["numero"])
+                st.download_button(
+                    "📄 Gerar PDF da troca",
+                    data=_pdf_consulta_bytes,
+                    file_name=f"Termo_Troca_Avaria_{_nome_pdf_consulta}.pdf",
+                    mime="application/pdf",
+                    key=f"download_pdf_consulta_troca_{_idc}",
+                )
                 _conn_h,_db_h=get_db_connection()
                 try:
                     _q_h="SELECT status_anterior,status_novo,alterado_por,data_hora,observacao FROM troca_avarias_historico WHERE troca_id = %s ORDER BY id DESC" if _db_h=="postgres" else "SELECT status_anterior,status_novo,alterado_por,data_hora,observacao FROM troca_avarias_historico WHERE troca_id = ? ORDER BY id DESC"
