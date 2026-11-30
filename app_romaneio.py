@@ -1934,7 +1934,7 @@ def carregar_fornecedores_cached():
 def _carregar_romaneios_e_totais_cached():
     conn, _ = get_db_connection()
     try:
-        df_rom = pd.read_sql_query("SELECT id, numero_romaneio, loja, loja_origem, loja_destino, data_recebimento, fornecedor, codigo_fornecedor, telefone_fornecedor, conferente, pagamento_a_vista, data_pagamento, caminho_foto, assinatura_conferente, assinatura_entregador, status_nota, tipo_operacao, observacoes, ass_conf_b64, ass_ent_b64 FROM romaneios ORDER BY id DESC", conn)
+        df_rom = pd.read_sql_query("SELECT id, numero_romaneio, loja, loja_origem, loja_destino, data_recebimento, fornecedor, codigo_fornecedor, telefone_fornecedor, conferente, pagamento_a_vista, data_pagamento, caminho_foto, assinatura_conferente, assinatura_entregador, status_nota, tipo_operacao, observacoes, CASE WHEN LENGTH(COALESCE(foto_b64,'')) > 10 THEN 1 ELSE 0 END AS tem_anexo FROM romaneios ORDER BY id DESC", conn)
         df_all_itens = pd.read_sql_query("SELECT romaneio_id, SUM(valor_total) as valor_total_rom FROM romaneio_itens GROUP BY romaneio_id", conn)
         return df_rom, df_all_itens
     finally:
@@ -1944,7 +1944,7 @@ def _carregar_romaneios_e_totais_cached():
 def _carregar_bonificacoes_cached():
     conn, _ = get_db_connection()
     try:
-        return pd.read_sql_query("SELECT id, numero_nota, loja, data_entrada, valor_bonificacao, status, produto_hortifruti, caminho_anexo, tipo_bonificacao, anexo_b64 FROM bonificacoes ORDER BY id DESC", conn)
+        return pd.read_sql_query("SELECT id, numero_nota, loja, data_entrada, valor_bonificacao, status, produto_hortifruti, caminho_anexo, tipo_bonificacao, CASE WHEN LENGTH(COALESCE(anexo_b64,'')) > 10 THEN 1 ELSE 0 END AS tem_anexo FROM bonificacoes ORDER BY id DESC", conn)
     finally:
         conn.close()
 
@@ -1952,7 +1952,7 @@ def _carregar_bonificacoes_cached():
 def _carregar_baixas_avarias_cached():
     conn, _ = get_db_connection()
     try:
-        return pd.read_sql_query("SELECT id, loja_baixa, data_baixa, ref_bon_transferen, nf_baixa, nf_b_entrada, produto_hortifruti, quantidade_kg_cx, valor_total_avaria, saldo_restante_nota, saldo_total_disponivel, nf_baixa_b64 FROM baixas_avarias ORDER BY id DESC", conn)
+        return pd.read_sql_query("SELECT id, loja_baixa, data_baixa, ref_bon_transferen, nf_baixa, nf_b_entrada, produto_hortifruti, quantidade_kg_cx, valor_total_avaria, saldo_restante_nota, saldo_total_disponivel, CASE WHEN LENGTH(COALESCE(nf_baixa_b64,'')) > 10 THEN 1 ELSE 0 END AS tem_anexo FROM baixas_avarias ORDER BY id DESC", conn)
     finally:
         conn.close()
 
@@ -4789,7 +4789,7 @@ else:
                                 else:
                                     st.markdown(f"**Total de registros em '{tipo_op_val}':** {len(df_tipo_atual)}")
                                     df_planilha = df_tipo_atual.copy()
-                                    df_planilha["Anexo"] = df_planilha.apply(lambda r: "📎 Disponível" if ((r.get("caminho_foto") and os.path.exists(str(r["caminho_foto"]))) or (r.get("foto_b64") and len(str(r["foto_b64"])) > 10)) else "Sem Anexo", axis=1)
+                                    df_planilha["Anexo"] = df_planilha.apply(lambda r: "📎 Disponível" if ((r.get("caminho_foto") and os.path.exists(str(r["caminho_foto"]))) or bool(r.get("tem_anexo"))) else "Sem Anexo", axis=1)
                                     df_planilha["Valor Total"] = df_planilha["valor_total_rom"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
 
                                     df_planilha_show = df_planilha.rename(columns={
@@ -4881,10 +4881,17 @@ else:
                                             try:
                                                 r_id_i = int(id_rom_sel) if db_t_i == "postgres" else id_rom_sel
                                                 df_itens_r = pd.read_sql_query("SELECT produto, quantidade, unidade, valor_unitario, valor_total FROM romaneio_itens WHERE romaneio_id = %s" if db_t_i == "postgres" else "SELECT produto, quantidade, unidade, valor_unitario, valor_total FROM romaneio_itens WHERE romaneio_id = ?", conn_i, params=(r_id_i,))
+                                                _cur_sig_rom = conn_i.cursor()
+                                                _cur_sig_rom.execute("SELECT ass_conf_b64, ass_ent_b64 FROM romaneios WHERE id = %s" if db_t_i == "postgres" else "SELECT ass_conf_b64, ass_ent_b64 FROM romaneios WHERE id = ?", (r_id_i,))
+                                                _assinaturas_rom = _cur_sig_rom.fetchone()
                                             finally:
                                                 conn_i.close()
 
-                                            pdf_buf = gerar_pdf_romaneio(row_sel.to_dict(), [(None, r['produto'], r['quantidade'], r['unidade'], r['valor_unitario'], r['valor_total']) for _, r in df_itens_r.iterrows()])
+                                            _dados_pdf_rom = row_sel.to_dict()
+                                            if _assinaturas_rom:
+                                                _dados_pdf_rom["ass_conf_b64"] = _assinaturas_rom[0]
+                                                _dados_pdf_rom["ass_ent_b64"] = _assinaturas_rom[1]
+                                            pdf_buf = gerar_pdf_romaneio(_dados_pdf_rom, [(None, r['produto'], r['quantidade'], r['unidade'], r['valor_unitario'], r['valor_total']) for _, r in df_itens_r.iterrows()])
                                             col_dl_p, col_del_p = st.columns([2, 1])
                                             with col_dl_p:
                                                 st.download_button(
@@ -5091,7 +5098,7 @@ else:
                 if not df_bonf_puro.empty:
                     df_bp_show = df_bonf_puro.copy()
                     df_bp_show["Valor (R$)"] = df_bp_show["valor_bonificacao"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
-                    df_bp_show["Anexo"] = df_bp_show.apply(lambda r: "📎 Disponível" if ((r.get("caminho_anexo") and os.path.exists(r["caminho_anexo"])) or (r.get("anexo_b64") and len(str(r["anexo_b64"])) > 10)) else "Sem Anexo", axis=1)
+                    df_bp_show["Anexo"] = df_bp_show.apply(lambda r: "📎 Disponível" if ((r.get("caminho_anexo") and os.path.exists(r["caminho_anexo"])) or bool(r.get("tem_anexo"))) else "Sem Anexo", axis=1)
                     df_bp_show = df_bp_show.rename(columns={"numero_nota": "N° Nota", "loja": "Loja", "data_entrada": "Data e Hora", "status": "Status", "produto_hortifruti": "Produto Hortifrúti"})
                     cols_ex_bp = df_bp_show[["N° Nota", "Loja", "Data e Hora", "Valor (R$)", "Status", "Produto Hortifrúti", "Anexo"]]
                     cols_ex_bp.index = range(1, len(cols_ex_bp) + 1)
@@ -5147,7 +5154,7 @@ else:
                     id_reg_atual = nota_selecionada_edicao[0]
                     reg_obj_atual = df_bonf[df_bonf["id"] == id_reg_atual].iloc[0]
                     caminho_nota_alvo = reg_obj_atual.get("caminho_anexo", "")
-                    if caminho_nota_alvo or reg_obj_atual.get("anexo_b64"):
+                    if caminho_nota_alvo or reg_obj_atual.get("tem_anexo"):
                         if st.button("🖼️ Abrir Anexo / Nota Fiscal", type="primary", key="btn_abrir_anexo_direto_tabela"):
                             with spinner_supernova("Carregando arquivo anexado..."):
                                 conn_b64, _ = get_db_connection()
@@ -5586,7 +5593,7 @@ else:
                     reg_clicado = df_display_plan.iloc[idx_selecionado]
                     caminho_anexo_clicado = reg_clicado.get("nf_baixa", "")
                     
-                    if caminho_anexo_clicado or reg_clicado.get("nf_baixa_b64"):
+                    if caminho_anexo_clicado or reg_clicado.get("tem_anexo"):
                         with spinner_supernova("Carregando anexo..."):
                             conn_b64_l, _ = get_db_connection()
                             try:
