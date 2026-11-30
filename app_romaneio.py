@@ -1678,8 +1678,7 @@ def _enviar_fluxo_teste_chat(tipo, referencia, mensagens):
     for indice, mensagem in enumerate(mensagens, start=1):
         # Webhooks do Google Chat compartilham o limite de 1 envio por segundo no espaço.
         # Aguarda entre as chamadas para evitar falhas por excesso de requisições.
-        if indice > 1:
-            time_module.sleep(1.1)
+        time_module.sleep(1.1)
         mensagem_teste = f"🧪 *TESTE DO HORTICONTROL — NÃO É UM REGISTRO REAL*\n{mensagem}"
         if not enviar_notificacao_google_chat(mensagem_teste, thread_key=thread_key):
             print(f"GOOGLE CHAT TESTE: falha no fluxo {tipo}, mensagem {indice}/{len(mensagens)}.")
