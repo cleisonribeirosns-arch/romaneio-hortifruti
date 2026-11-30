@@ -3880,15 +3880,17 @@ else:
                     _msgs_baixa_test = [
                         ("📉 *NOVA BAIXA DE AVARIA REGISTRADA*\n"
                          f"Loja: {loja_atual_usuario}\nData: {_data_test}\n"
-                         f"Nota de transferência de bonificação: {_nf_transferencia_test}\n"
+                         f"Nota de transferência de bonificação utilizada: {_nf_transferencia_test}\n"
                          "Status da nota de transferência: Totalmente Utilizada\n"
-                         f"NF de entrada de bonificação: {_nf_test}\n"
+                         f"Nota de entrada de bonificação utilizada: {_nf_test}\n"
                          "Produto: PRODUTO DE TESTE\nQuantidade: 1,000 kg/cx\n"
-                         "Valor da avaria: R$ 25,00\nSaldo restante da nota de entrada: R$ 75,00\n"
+                         "Valor utilizado do saldo: R$ 25,00\nSaldo disponível após o uso: R$ 75,00\n"
                          "Status da nota de entrada: Parcialmente Utilizada"),
                         ("✏️ *ATUALIZAÇÃO DE BAIXA DE AVARIA*\n"
-                         f"NF de entrada de bonificação: {_nf_test}\n"
-                         "Produto: PRODUTO DE TESTE\nSaldo restante da nota de entrada: R$ 70,00\n"
+                         f"Nota de transferência de bonificação utilizada: {_nf_transferencia_test}\n"
+                         f"Nota de entrada de bonificação: {_nf_test}\n"
+                         "Produto: PRODUTO DE TESTE\nValor utilizado do saldo: R$ 5,00\n"
+                         "Saldo disponível após o uso: R$ 70,00\n"
                          "Status da nota de entrada: Parcialmente Utilizada\n"
                          f"Data da atualização: {_data_test}\nAtualizado por: {user_info['nome']}")
                     ]
@@ -5629,13 +5631,13 @@ else:
                                         "📉 *NOVA BAIXA DE AVARIA REGISTRADA*\n"
                                         f"Loja: {lojas_baixa_sel}\n"
                                         f"Data: {data_hora_baixa_str}\n"
-                                        f"Nota de transferência de bonificação: {str(ref_bon_transf).strip()}\n"
+                                        f"Nota de transferência de bonificação utilizada: {str(ref_bon_transf).strip()}\n"
                                         f"Status da nota de transferência: {'Totalmente Utilizada' if _transferencia_bonificacao_atualizada else 'Sem transferência cadastrada com essa referência'}\n"
-                                        f"NF de entrada de bonificação: {nf_b_entrada_sel}\n"
+                                        f"Nota de entrada de bonificação utilizada: {nf_b_entrada_sel}\n"
                                         f"Produto: {prod_hort_sel}\n"
                                         f"Quantidade: {qtd_val_f:,.3f} kg/cx\n"
-                                        f"Valor da avaria: R$ {val_avaria_f:,.2f}\n"
-                                        f"Saldo restante da nota de entrada: R$ {novo_saldo_restante_nota:,.2f}\n"
+                                        f"Valor utilizado do saldo: R$ {val_avaria_f:,.2f}\n"
+                                        f"Saldo disponível após o uso: R$ {novo_saldo_restante_nota:,.2f}\n"
                                         f"Status da nota de entrada: {st_auto_l2}"
                                     )
                                     _baixa_chat_ok = enviar_notificacao_google_chat(mensagem_baixa_chat, thread_key=_thread_key_google_chat("bonificacao", nf_b_entrada_sel))
@@ -5813,11 +5815,13 @@ else:
                                         st.cache_data.clear()
                                         _msg_baixa_atualizada = (
                                             "✏️ *ATUALIZAÇÃO DE BAIXA DE AVARIA*\n"
-                                            f"NF de entrada de bonificação anterior: {reg_bx_atual['nf_b_entrada']}\n"
-                                            f"NF de entrada de bonificação atual: {nova_nf_b_entrada}\n"
+                                            f"Nota de transferência de bonificação utilizada: {novo_ref_bx}\n"
+                                            f"Nota de entrada de bonificação anterior: {reg_bx_atual['nf_b_entrada']}\n"
+                                            f"Nota de entrada de bonificação atual: {nova_nf_b_entrada}\n"
                                             f"Loja: {nova_loja_bx}\nProduto: {novo_prod_bx}\n"
-                                            f"Quantidade: {q_f_ed:,.3f} kg/cx\nValor da avaria: R$ {v_f_ed:,.2f}\n"
-                                            f"Saldo restante da nota de entrada: R$ {novo_saldo_restante_ed:,.2f}\n"
+                                            f"Quantidade: {q_f_ed:,.3f} kg/cx\n"
+                                            f"Valor utilizado do saldo: R$ {v_f_ed:,.2f}\n"
+                                            f"Saldo disponível após o uso: R$ {novo_saldo_restante_ed:,.2f}\n"
                                             f"Status da nota de entrada: {'Totalmente Utilizada' if novo_saldo_restante_ed <= 0 else 'Parcialmente Utilizada'}\n"
                                             f"Data da atualização: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y %H:%M:%S')}\n"
                                             f"Atualizado por: {user_info['nome']}"
