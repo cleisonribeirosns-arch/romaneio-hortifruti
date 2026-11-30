@@ -5204,7 +5204,7 @@ else:
                 if not df_bonf_transf.empty:
                     df_bt_show = df_bonf_transf.copy()
                     df_bt_show["Valor (R$)"] = df_bt_show["valor_bonificacao"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
-                    df_bt_show["Anexo"] = df_bt_show.apply(lambda r: "📎 Disponível" if ((r.get("caminho_anexo") and os.path.exists(r["caminho_anexo"])) or (r.get("anexo_b64") and len(str(r["anexo_b64"])) > 10)) else "Sem Anexo", axis=1)
+                    df_bt_show["Anexo"] = df_bt_show.apply(lambda r: "📎 Disponível" if ((r.get("caminho_anexo") and os.path.exists(r["caminho_anexo"])) or bool(r.get("tem_anexo"))) else "Sem Anexo", axis=1)
                     df_bt_show = df_bt_show.rename(columns={"numero_nota": "N° Nota", "loja": "Loja", "data_entrada": "Data e Hora", "status": "Status", "produto_hortifruti": "Produto Hortifrúti"})
                     cols_ex_bt = df_bt_show[["N° Nota", "Loja", "Data e Hora", "Valor (R$)", "Status", "Produto Hortifrúti", "Anexo"]]
                     cols_ex_bt.index = range(1, len(cols_ex_bt) + 1)
@@ -5674,7 +5674,7 @@ else:
                 st.markdown("")
 
                 df_tabela_exibicao = df_display_plan.copy()
-                df_tabela_exibicao["Anexo"] = df_tabela_exibicao.apply(lambda r: "📎 Disponível" if ((r.get("nf_baixa") and os.path.exists(str(r["nf_baixa"]))) or (r.get("nf_baixa_b64") and len(str(r["nf_baixa_b64"])) > 10)) else "Sem Anexo", axis=1)
+                df_tabela_exibicao["Anexo"] = df_tabela_exibicao.apply(lambda r: "📎 Disponível" if ((r.get("nf_baixa") and os.path.exists(str(r["nf_baixa"]))) or bool(r.get("tem_anexo"))) else "Sem Anexo", axis=1)
                 df_tabela_exibicao["Saldo"] = df_tabela_exibicao["saldo_restante_calculado"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
                 df_tabela_exibicao["Saldo Total Utilizado"] = df_tabela_exibicao["saldo_total_utilizado"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
                 df_tabela_exibicao["Valor Total Avaria (R$)"] = df_tabela_exibicao["valor_total_avaria"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
