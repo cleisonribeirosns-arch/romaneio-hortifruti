@@ -5320,11 +5320,11 @@ else:
                                 conn_up_dir.commit()
                                 st.cache_data.clear()
                                 _msg_bonf_atualizada = (
-                                    "✏️ *BONIFICAÇÃO ATUALIZADA*\\n"
-                                    f"Nota fiscal: {reg_obj_atual['numero_nota']}\\n"
-                                    f"Loja: {nova_loja_nota}\\n"
-                                    f"Produto: {novo_prod_nota}\\n"
-                                    f"Status anterior: {reg_obj_atual['status']}\\nNovo status: {novo_st_nota}\\n"
+                                    "✏️ *BONIFICAÇÃO ATUALIZADA*\n"
+                                    f"Nota fiscal: {reg_obj_atual['numero_nota']}\n"
+                                    f"Loja: {nova_loja_nota}\n"
+                                    f"Produto: {novo_prod_nota}\n"
+                                    f"Status anterior: {reg_obj_atual['status']}\nNovo status: {novo_st_nota}\n"
                                     f"Atualizado por: {user_info['nome']}"
                                 )
                                 _chat_bonf_atualizada_ok = enviar_notificacao_google_chat(
@@ -5785,13 +5785,13 @@ else:
                                         conn_up_bx.commit()
                                         st.cache_data.clear()
                                         _msg_baixa_atualizada = (
-                                            "✏️ *BAIXA DE AVARIA ATUALIZADA*\\n"
-                                            f"Controle/referência: {reg_bx_atual['ref_bon_transferen']}\\n"
-                                            f"NF de entrada anterior: {reg_bx_atual['nf_b_entrada']}\\nNova NF de entrada: {nova_nf_b_entrada}\\n"
-                                            f"Referência de bonificação/transferência: {novo_ref_bx}\\n"
-                                            f"Loja: {nova_loja_bx}\\nProduto: {novo_prod_bx}\\n"
-                                            f"Quantidade: {q_f_ed:,.3f} kg/cx\\nValor da avaria: R$ {v_f_ed:,.2f}\\n"
-                                            f"Saldo restante da nota: R$ {novo_saldo_restante_ed:,.2f}\\n"
+                                            "✏️ *BAIXA DE AVARIA ATUALIZADA*\n"
+                                            f"Controle/referência: {reg_bx_atual['ref_bon_transferen']}\n"
+                                            f"NF de entrada anterior: {reg_bx_atual['nf_b_entrada']}\nNova NF de entrada: {nova_nf_b_entrada}\n"
+                                            f"Referência de bonificação/transferência: {novo_ref_bx}\n"
+                                            f"Loja: {nova_loja_bx}\nProduto: {novo_prod_bx}\n"
+                                            f"Quantidade: {q_f_ed:,.3f} kg/cx\nValor da avaria: R$ {v_f_ed:,.2f}\n"
+                                            f"Saldo restante da nota: R$ {novo_saldo_restante_ed:,.2f}\n"
                                             f"Atualizado por: {user_info['nome']}"
                                         )
                                         _chat_baixa_atualizada_ok = enviar_notificacao_google_chat(
