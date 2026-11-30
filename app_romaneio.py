@@ -2591,6 +2591,23 @@ def fazer_login(login_ou_nome, senha):
     finally:
         conn.close()
 
+def _cnpj_filial_supernova(loja):
+    """Retorna o CNPJ da filial a partir do nome ou código da loja."""
+    loja_norm = re.sub(r"[^a-z0-9]+", " ", str(loja or "").lower()).strip()
+    filiais = [
+        (r"\b2868\b|\bloja\s*0?2\b|nova cidade", "34.551.382/0002-44"),
+        (r"\b363\b|\bloja\s*0?3\b|terra nova", "34.551.382/0004-06"),
+        (r"\b100\b|\bloja\s*0?4\b|manoa", "34.551.382/0003-25"),
+        (r"\b842\b|\bloja\s*0?5\b|zumbi", "34.551.382/0005-97"),
+        (r"\b3666\b|\bloja\s*0?6\b|oswaldo frota", "34.551.382/0006-78"),
+        (r"\b4648\b|\bloja\s*0?7\b|mosaico", "34.551.382/0007-59"),
+    ]
+    for padrao, cnpj in filiais:
+        if re.search(padrao, loja_norm):
+            return cnpj
+    return "34.551.382/0002-44"
+
+
 def fmt_ptbr(val, decimais=2):
     try:
         f = float(val)
@@ -2613,7 +2630,8 @@ def gerar_pdf_romaneio(romaneio_data, itens_data):
     logo_img_header = RLImage(logo_path, width=70, height=50) if logo_path and os.path.exists(logo_path) else Paragraph("<b>SUPERNOVA<br/>CIDADE</b>", styles["Normal"])
     
     tipo_op_pdf = romaneio_data.get('tipo_operacao', 'Compra')
-    header_table = Table([[logo_img_header, Paragraph(f"<b>SUPERMERCADO SUPERNOVA CIDADE</b><br/>HortiControl - Romaneio de Recebimento ({tipo_op_pdf.upper()})", styles["Normal"]), Paragraph(f"<b>ROM:</b> {romaneio_data['numero_romaneio']}<br/><b>Data:</b> {romaneio_data['data_recebimento']}", styles["Normal"])]], colWidths=[80, 300, 160])
+    cnpj_romaneio = _cnpj_filial_supernova(romaneio_data.get('loja') or romaneio_data.get('loja_origem'))
+    header_table = Table([[logo_img_header, Paragraph(f"<b>SUPERMERCADO SUPERNOVA CIDADE</b><br/>CNPJ: {cnpj_romaneio}<br/>HortiControl - Romaneio de Recebimento ({tipo_op_pdf.upper()})", styles["Normal"]), Paragraph(f"<b>ROM:</b> {romaneio_data['numero_romaneio']}<br/><b>Data:</b> {romaneio_data['data_recebimento']}", styles["Normal"])]], colWidths=[80, 300, 160])
     header_table.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("ALIGN", (0, 0), (0, 0), "CENTER"), ("GRID", (0, 0), (-1, -1), 0.5, colors.grey), ("BACKGROUND", (0, 0), (-1, -1), colors.lightgrey)]))
     story.append(header_table)
     story.append(Spacer(1, 10))
@@ -3990,7 +4008,7 @@ else:
                 pass
         story += [
             Paragraph("<b>SUPER NOVA CIDADE</b>", styles["Title"]),
-            Paragraph("CNPJ: 34.551.382/0002-44", styles["Normal"]),
+            Paragraph(f"CNPJ: {_cnpj_filial_supernova(dados.get('setor'))}", styles["Normal"]),
             Spacer(1, 8),
             Paragraph("<b>TERMO DE FORMALIZAÇÃO DE TROCA POR AVARIA</b>", styles["Heading2"]),
             Spacer(1, 10),
