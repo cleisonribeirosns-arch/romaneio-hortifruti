@@ -1661,6 +1661,21 @@ def enviar_notificacao_google_chat(mensagem, thread_key=None):
         print(f"GOOGLE CHAT ERRO INESPERADO: {type(erro).__name__}: {erro}")
         return False
 
+def _thread_key_google_chat(tipo, referencia):
+    tipo_key = re.sub(r"[^A-Za-z0-9_-]", "-", str(tipo or "evento")).strip("-").lower()[:24] or "evento"
+    ref_key = re.sub(r"[^A-Za-z0-9_-]", "-", str(referencia or "sem-referencia")).strip("-")[:80] or "sem-referencia"
+    return f"horticontrol-{tipo_key}-{ref_key}"
+
+
+def _enviar_fluxo_teste_chat(tipo, referencia, mensagens):
+    thread_key = _thread_key_google_chat(tipo, referencia)
+    for indice, mensagem in enumerate(mensagens, start=1):
+        mensagem_teste = f"🧪 *TESTE DO HORTICONTROL — NÃO É UM REGISTRO REAL*\n{mensagem}"
+        if not enviar_notificacao_google_chat(mensagem_teste, thread_key=thread_key):
+            return False, indice, len(mensagens), thread_key
+    return True, len(mensagens), len(mensagens), thread_key
+
+
 def disparar_notificacao_sistema(romaneio_dados, itens_lista):
     if HAS_PLYER:
         try:
@@ -3790,6 +3805,83 @@ else:
                 else:
                     st.error("O envio falhou. Abra os Logs do Streamlit Cloud e procure por GOOGLE CHAT para ver o motivo.")
 
+            st.caption("Cada botão envia mensagens marcadas como TESTE, em sequência na mesma conversa do Google Chat. Nenhum registro é gravado no banco.")
+            _cols_test_chat = st.columns(3)
+            _stamp_test_chat = datetime.now(ZoneInfo("America/Manaus")).strftime("%Y%m%d-%H%M%S")
+            with _cols_test_chat[0]:
+                if st.button("🧪 Testar Romaneio (novo + atualização)", key="btn_testar_fluxo_romaneio_chat", use_container_width=True):
+                    _num_rom_test = f"ROM-TESTE-{_stamp_test_chat}"
+                    _msgs_rom_test = [
+                        ("📋 *NOVO ROMANEIO CADASTRADO*\n"
+                         f"Número: {_num_rom_test}\nOperação: Compra\nLoja: {loja_atual_usuario}\n"
+                         f"Fornecedor: FORNECEDOR DE TESTE\nConferente: {user_info['nome']}\n"
+                         f"Data de recebimento: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y')}\n"
+                         "Itens: 1\nPrimeiro item: PRODUTO DE TESTE"),
+                        ("📋 *ATUALIZAÇÃO DO ROMANEIO*\n"
+                         f"Romaneio: {_num_rom_test}\nFornecedor: FORNECEDOR DE TESTE\n"
+                         "Status anterior: Pendente\nNovo status: Nota Emitida\n"
+                         f"Atualizado por: {user_info['nome']}")
+                    ]
+                    _ok_test, _enviadas_test, _total_test, _ = _enviar_fluxo_teste_chat("romaneio", _num_rom_test, _msgs_rom_test)
+                    if _ok_test:
+                        st.success(f"Fluxo de romaneio enviado: {_enviadas_test}/{_total_test} mensagens na mesma conversa.")
+                    else:
+                        st.error(f"Falha na mensagem {_enviadas_test}/{_total_test} do teste. Consulte os Logs do Streamlit.")
+            with _cols_test_chat[1]:
+                if st.button("🧪 Testar Troca (nova + atualização)", key="btn_testar_fluxo_troca_chat", use_container_width=True):
+                    _num_troca_test = f"TROCA-TESTE-{_stamp_test_chat}"
+                    _msgs_troca_test = [
+                        ("🔄 *NOVA TROCA POR AVARIA REGISTRADA*\n"
+                         f"Controle: {_num_troca_test}\nData: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y')}\n"
+                         f"Loja: {loja_atual_usuario}\nFornecedor: FORNECEDOR DE TESTE (cód. TESTE)\n"
+                         f"Responsável: {user_info['nome']}\nStatus: Troca pendente\nItens:\n"
+                         "• PRODUTO DE TESTE | cód. TESTE | 1 UN"),
+                        ("🔁 *ATUALIZAÇÃO DA TRATATIVA DE TROCA POR AVARIA*\n"
+                         f"Controle: {_num_troca_test}\nLoja: {loja_atual_usuario}\n"
+                         "Fornecedor: FORNECEDOR DE TESTE\nStatus anterior: Troca pendente\n"
+                         "Novo status: Troca realizada\n"
+                         f"Atualizado por: {user_info['nome']}\nObservação: Teste de notificação")
+                    ]
+                    _ok_test, _enviadas_test, _total_test, _ = _enviar_fluxo_teste_chat("troca", _num_troca_test, _msgs_troca_test)
+                    if _ok_test:
+                        st.success(f"Fluxo de troca enviado: {_enviadas_test}/{_total_test} mensagens na mesma conversa.")
+                    else:
+                        st.error(f"Falha na mensagem {_enviadas_test}/{_total_test} do teste. Consulte os Logs do Streamlit.")
+            with _cols_test_chat[2]:
+                if st.button("🧪 Testar Bonificação + Baixa", key="btn_testar_fluxo_bonf_baixa_chat", use_container_width=True):
+                    _nf_test = f"NF-TESTE-{_stamp_test_chat}"
+                    _controle_baixa_test = f"BAIXA-TESTE-{_stamp_test_chat}"
+                    _rom_test_ref = f"ROM-TESTE-{_stamp_test_chat}"
+                    _ref_bonf_test = f"CTRL-TESTE-{_stamp_test_chat}"
+                    _data_test = datetime.now(ZoneInfo("America/Manaus")).strftime("%d/%m/%Y %H:%M")
+                    _msgs_bonf_baixa_test = [
+                        ("🎁 *NOVA BONIFICAÇÃO / TRANSFERÊNCIA CADASTRADA*\n"
+                         f"Nota fiscal: {_nf_test}\nTipo: Bonificação\nLoja: {loja_atual_usuario}\n"
+                         "Produto: PRODUTO DE TESTE\nValor: R$ 100,00\nStatus: Disponível\n"
+                         f"Data de entrada: {_data_test}"),
+                        ("✏️ *ATUALIZAÇÃO DE BONIFICAÇÃO*\n"
+                         f"Nota fiscal: {_nf_test}\nLoja: {loja_atual_usuario}\n"
+                         "Status anterior: Disponível\nNovo status: Parcialmente Utilizada\n"
+                         f"Atualizado por: {user_info['nome']}"),
+                        ("📉 *NOVA BAIXA DE AVARIA REGISTRADA*\n"
+                         f"Loja: {loja_atual_usuario}\nData: {_data_test}\n"
+                         f"Referência de bonificação/transferência: {_ref_bonf_test}\n"
+                         f"NF de entrada: {_nf_test}\nControle da baixa: {_controle_baixa_test}\n"
+                         f"Romaneio relacionado: {_rom_test_ref}\nProduto: PRODUTO DE TESTE\n"
+                         "Quantidade: 1,000 kg/cx\nValor da avaria: R$ 25,00\nSaldo restante da nota: R$ 75,00"),
+                        ("✏️ *ATUALIZAÇÃO DE BAIXA DE AVARIA*\n"
+                         f"Controle da baixa: {_controle_baixa_test}\n"
+                         f"Referência de bonificação/transferência: {_ref_bonf_test}\n"
+                         f"NF de entrada: {_nf_test}\nRomaneio relacionado: {_rom_test_ref}\n"
+                         "Status: Baixa atualizada\nSaldo restante da nota: R$ 70,00\n"
+                         f"Atualizado por: {user_info['nome']}")
+                    ]
+                    _ok_test, _enviadas_test, _total_test, _ = _enviar_fluxo_teste_chat("bonificacao", _nf_test, _msgs_bonf_baixa_test)
+                    if _ok_test:
+                        st.success(f"Fluxo de bonificação e baixa enviado: {_enviadas_test}/{_total_test} mensagens na mesma conversa.")
+                    else:
+                        st.error(f"Falha na mensagem {_enviadas_test}/{_total_test} do teste. Consulte os Logs do Streamlit.")
+
             st.markdown("---")
             st.markdown("### 🔔 Notificações Nativas")
             notif_desktop_toggle = st.toggle(
@@ -4201,7 +4293,7 @@ else:
                     _itmsg="\n".join([f"• {it['descricao']} | cód. {it['codigo'] or 'N/A'} | {it['quantidade']:g} {it['unidade']}" for it in st.session_state["troca_itens_digitais"]])
                     _msg=("🔄 NOVA TROCA POR AVARIA REGISTRADA\n"+f"Controle: {_dados['numero']}\nData: {_dados['data']}\nLoja: {_dados['setor']}\nFornecedor: {_forn} (cód. {_cod_f or 'N/A'})\nResponsável: {user_info['nome']}\nStatus: Troca pendente\nItens:\n"+_itmsg)
                     _thread_ref=_dados["numero"]
-                    _thread_key="horticontrol-troca-"+re.sub(r"[^A-Za-z0-9_-]","-",_thread_ref)[:80]
+                    _thread_key=_thread_key_google_chat("troca", _thread_ref)
                     _chat_ok=enviar_notificacao_google_chat(_msg,thread_key=_thread_key)
                     if st.session_state.get("notif_desktop_toggle",False): emitir_notificacao_desktop_web(titulo=f"🔄 Troca pendente {_dados['numero']}",mensagem=f"Fornecedor: {_forn} | Itens: {len(st.session_state['troca_itens_digitais'])}")
                     st.session_state["troca_itens_digitais"]=[]; st.session_state["troca_form_suffix"]+=1
@@ -4320,7 +4412,7 @@ else:
                             _sql_h="INSERT INTO troca_avarias_historico (troca_id,status_anterior,status_novo,alterado_por,observacao) VALUES (%s,%s,%s,%s,%s)" if _db_s=="postgres" else "INSERT INTO troca_avarias_historico (troca_id,status_anterior,status_novo,alterado_por,observacao) VALUES (?,?,?,?,?)"
                             _cur_s.execute(_sql_h,(_idc,_curstatus,_newstatus,user_info["nome"],_obs_status.strip()))
                             _conn_s.commit()
-                            _thread_key="horticontrol-troca-"+re.sub(r"[^A-Za-z0-9_-]","-",str(_rowc["numero_controle"]))[:80]
+                            _thread_key=_thread_key_google_chat("troca", str(_rowc["numero_controle"]))
                             _msg_status=("🔁 ATUALIZAÇÃO DA TRATATIVA DE TROCA POR AVARIA\n"
                                 +f"Controle: {_rowc['numero_controle']}\nLoja: {_rowc['setor_loja']}\n"
                                 +f"Fornecedor: {_rowc['fornecedor']}\nStatus anterior: {_curstatus}\nNovo status: {_newstatus}\n"
@@ -4666,7 +4758,7 @@ else:
                             f"Itens: {len(itens_romaneio_chat)}\n"
                             f"Primeiro item: {primeiro_item_chat}"
                         )
-                        chat_romaneio_enviado = enviar_notificacao_google_chat(mensagem_romaneio_chat)
+                        chat_romaneio_enviado = enviar_notificacao_google_chat(mensagem_romaneio_chat, thread_key=_thread_key_google_chat("romaneio", num_rom_final))
 
                         pdf_buffer_novo = gerar_pdf_romaneio(romaneio_dict_atual, itens_salvos_pdf)
                         st.session_state["ultimo_pdf_bytes"] = pdf_buffer_novo.getvalue()
@@ -4857,7 +4949,7 @@ else:
                                                             _status_rom_ant=str(row_sel.get("status_nota") or "Pendente")
                                                             if str(novo_st_sel)!=_status_rom_ant:
                                                                 _thread_ref_rom=str(row_sel.get("numero_romaneio") or "").strip()
-                                                                _thread_key_rom="horticontrol-troca-"+re.sub(r"[^A-Za-z0-9_-]","-",_thread_ref_rom)[:80]
+                                                                _thread_key_rom=_thread_key_google_chat("romaneio", _thread_ref_rom)
                                                                 _msg_rom_status=("📋 ATUALIZAÇÃO DO ROMANEIO RELACIONADO À TRATATIVA\n"
                                                                     +f"Romaneio: {_thread_ref_rom}\nFornecedor: {row_sel.get('fornecedor') or 'N/A'}\n"
                                                                     +f"Status anterior: {_status_rom_ant}\nNovo status: {novo_st_sel}\n"
@@ -5057,7 +5149,7 @@ else:
                                     f"Status: {status_bonf}\n"
                                     f"Data de entrada: {dt_entrada_str}"
                                 )
-                                chat_bonificacao_enviado = enviar_notificacao_google_chat(mensagem_bonificacao_chat)
+                                chat_bonificacao_enviado = enviar_notificacao_google_chat(mensagem_bonificacao_chat, thread_key=_thread_key_google_chat("bonificacao", num_nota_bonf.strip()))
                                 status_chat_bonf = " Google Chat notificado." if chat_bonificacao_enviado else " (Google Chat não notificado; confira os Secrets)."
                                 st.session_state["bonf_form_suf"] += 1
                                 st.success("Bonificação salva com sucesso com anexo persistido!" + status_chat_bonf)
@@ -5504,7 +5596,7 @@ else:
                                         f"Valor da avaria: R$ {val_avaria_f:,.2f}\n"
                                         f"Saldo restante da nota: R$ {novo_saldo_restante_nota:,.2f}"
                                     )
-                                    _baixa_chat_ok = enviar_notificacao_google_chat(mensagem_baixa_chat)
+                                    _baixa_chat_ok = enviar_notificacao_google_chat(mensagem_baixa_chat, thread_key=_thread_key_google_chat("bonificacao", nf_b_entrada_sel))
                                     st.session_state["baixa_form_suffix"] += 1
                                     _status_baixa_chat = " Aviso enviado ao Google Chat." if _baixa_chat_ok else " Atenção: aviso não enviado ao Google Chat; consulte os Logs."
                                     st.success("Baixa registrada com sucesso e saldo atualizado!" + _status_baixa_chat)
