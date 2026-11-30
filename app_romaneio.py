@@ -3807,7 +3807,7 @@ else:
 
             st.caption("Cada botão envia mensagens marcadas como TESTE, em sequência na mesma conversa do Google Chat. Nenhum registro é gravado no banco.")
             _cols_test_chat = st.columns(3)
-            _stamp_test_chat = datetime.now(ZoneInfo("America/Manaus")).strftime("%Y%m%d-%H%M%S")
+            _stamp_test_chat = datetime.now(ZoneInfo("America/Manaus")).strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6].upper()
             with _cols_test_chat[0]:
                 if st.button("🧪 Testar Romaneio (novo + atualização)", key="btn_testar_fluxo_romaneio_chat", use_container_width=True):
                     _num_rom_test = f"ROM-TESTE-{_stamp_test_chat}"
