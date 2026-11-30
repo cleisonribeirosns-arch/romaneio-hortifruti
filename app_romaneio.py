@@ -4212,7 +4212,32 @@ else:
         st.caption("As trocas ficam organizadas por loja. Selecione a pasta da loja e depois o registro para consultar ou atualizar.")
         _conn_c,_db_c=get_db_connection()
         try:
-            _df_t=pd.read_sql_query("SELECT id,numero_controle,data_operacao,setor_loja,fornecedor,codigo_fornecedor,conferente,observacoes,status,foto_operacao_b64 FROM troca_avarias ORDER BY id DESC",_conn_c)
+            # Corrige bancos antigos que ainda não possuem a coluna da foto.
+            _sql_foto_troca = (
+                "ALTER TABLE troca_avarias ADD COLUMN IF NOT EXISTS foto_operacao_b64 TEXT"
+                if _db_c == "postgres"
+                else "ALTER TABLE troca_avarias ADD COLUMN foto_operacao_b64 TEXT"
+            )
+            try:
+                _cur_mig_troca = _conn_c.cursor()
+                if _db_c == "sqlite":
+                    _colunas_troca = [r[1] for r in _cur_mig_troca.execute("PRAGMA table_info(troca_avarias)").fetchall()]
+                    if "foto_operacao_b64" not in _colunas_troca:
+                        _cur_mig_troca.execute(_sql_foto_troca)
+                else:
+                    _cur_mig_troca.execute(_sql_foto_troca)
+                _conn_c.commit()
+            except Exception:
+                # Sem permissão de alteração: a consulta continua sem exibir a foto.
+                try: _conn_c.rollback()
+                except Exception: pass
+            try:
+                _df_t=pd.read_sql_query("SELECT id,numero_controle,data_operacao,setor_loja,fornecedor,codigo_fornecedor,conferente,observacoes,status,foto_operacao_b64 FROM troca_avarias ORDER BY id DESC",_conn_c)
+            except Exception:
+                try: _conn_c.rollback()
+                except Exception: pass
+                _df_t=pd.read_sql_query("SELECT id,numero_controle,data_operacao,setor_loja,fornecedor,codigo_fornecedor,conferente,observacoes,status FROM troca_avarias ORDER BY id DESC",_conn_c)
+                _df_t["foto_operacao_b64"] = None
         finally: _conn_c.close()
         if _df_t.empty:
             st.info("Ainda não há trocas registradas.")
