@@ -4040,7 +4040,7 @@ else:
         ]))
         story += [assinaturas, Spacer(1, 14),
                   Paragraph("Este documento serve como comprovante de movimentação de estoque para fins de conferência e prestação de contas.", styles["Normal"])]
-        doc.build(story)
+        doc.build(story, onFirstPage=desenhar_fundo_pdf, onLaterPages=desenhar_fundo_pdf)
         buff.seek(0)
         return buff.getvalue()
 
