@@ -914,7 +914,6 @@ def _garantir_tabelas_controle_contingencia(conn_reserva):
     )
     """)
     conn_reserva.commit()
-    st.cache_data.clear()
 
 
 def _registrar_pendencia_contingencia(conn_reserva, tabela, chave_unica, operacao="UPSERT"):
@@ -1313,7 +1312,6 @@ def _espelhar_base_para_reserva(conn_neon, conn_supabase):
             )
 
     conn_supabase.commit()
-    st.cache_data.clear()
 
 
 class _CursorContingenciaWrapper:
@@ -1519,7 +1517,6 @@ def executar_keep_alive_banco():
             cur_n.execute("SELECT 1")
             cur_n.fetchone()
             conn_n.commit()
-            st.cache_data.clear()
             status_detalhes.append("neon:ok")
         except Exception as e_n:
             status_detalhes.append(f"neon:err({e_n})")
@@ -1531,7 +1528,6 @@ def executar_keep_alive_banco():
                 cur_s.execute("SELECT 1")
                 cur_s.fetchone()
                 conn_s.commit()
-                st.cache_data.clear()
                 status_detalhes.append("supabase:ok")
                 if conn_n is not None:
                     sinc = _sincronizar_reserva_para_principal(conn_n, conn_s)
