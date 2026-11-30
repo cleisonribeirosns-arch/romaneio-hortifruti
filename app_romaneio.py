@@ -578,7 +578,7 @@ st.markdown("""
   }
   /* Campo de data digitável da Troca: aplicar cor no input real */
   input[aria-label="Data da Operação (DD/MM/AAAA)"],
-  input[placeholder="DD/MM/AAAA"],
+  input[placeholder=""],
   .stApp input[aria-label*="Data da Operação"] {
     background: #343a40 !important; background-color: #343a40 !important;
     color: #ffffff !important; -webkit-text-fill-color: #ffffff !important;
@@ -2072,7 +2072,7 @@ def seletor_data_unificado(label_titulo, key_prefix, dentro_de_form=False):
             label_titulo,
             key=txt_key,
             max_chars=10,
-            placeholder="DD/MM/AAAA",
+            placeholder="",
             label_visibility="collapsed"
         )
         data_txt_fmt = _aplicar_mascara_data_str(data_txt)
@@ -2081,7 +2081,7 @@ def seletor_data_unificado(label_titulo, key_prefix, dentro_de_form=False):
             label_titulo,
             key=txt_key,
             max_chars=10,
-            placeholder="DD/MM/AAAA",
+            placeholder="",
             on_change=_formatar_data_digitada,
             label_visibility="collapsed"
         )
@@ -3646,8 +3646,8 @@ if st.session_state["usuario_logado"] is None:
         st.markdown("<h2 style='text-align: center; color: white;'>HortiControl - Sistema de Recebimento Hortifrúti</h2>", unsafe_allow_html=True)
             
         with st.form("form_login"):
-            login_input = st.text_input("Usuário / Login ou Nome Completo", value="", placeholder="Digite seu usuário ou nome...")
-            senha_input = st.text_input("Senha", type="password", value="", placeholder="Digite sua senha...")
+            login_input = st.text_input("Usuário / Login ou Nome Completo", value="", placeholder="")
+            senha_input = st.text_input("Senha", type="password", value="", placeholder="")
             loja_login_sel = st.selectbox(
                 "Selecione a Loja de Atuação",
                 ["", "LOJA 02 NOVA CIDADE", "LOJA 03 TERRA NOVA", "LOJA 04 MANOA", "LOJA 05 ZUMBI", "LOJA 06 OSWALDO FROTA", "LOJA 07 MOSAICO"],
@@ -4077,7 +4077,7 @@ else:
         if _date_key_t not in st.session_state: st.session_state[_date_key_t] = datetime.now(ZoneInfo("America/Manaus")).strftime("%d/%m/%Y")
         def _formatar_data_troca():
             st.session_state[_date_key_t] = _aplicar_mascara_data_str(st.session_state.get(_date_key_t, ""))
-        st.text_input("Data da Operação (DD/MM/AAAA)", key=_date_key_t, max_chars=10, placeholder="DD/MM/AAAA", on_change=_formatar_data_troca)
+        st.text_input("Data da Operação (DD/MM/AAAA)", key=_date_key_t, max_chars=10, placeholder="", on_change=_formatar_data_troca)
         try: data_troca = datetime.strptime(st.session_state[_date_key_t], "%d/%m/%Y").date()
         except Exception: data_troca = None
         numero_troca = st.text_input("Número do Controle", value=f"AV-{datetime.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}", key=f"troca_num_{sufixo_troca}")
@@ -4090,7 +4090,7 @@ else:
         _forn_sel = st.selectbox(
             "Pesquisar fornecedor (nome ou código)",
             [None] + list(_forns_t),
-            format_func=lambda x: "Digite nome ou código para localizar..." if x is None else f"{x[0]} | {x[1] or ''}",
+            format_func=lambda x: "" if x is None else f"{x[0]} | {x[1] or ''}",
             key=_kf, on_change=_troca_forn_change
         )
         if _kfc not in st.session_state: st.session_state[_kfc] = str(_forn_sel[1] or "") if _forn_sel else ""
@@ -4104,7 +4104,7 @@ else:
         _troca_prod_col, _troca_scan_col = st.columns([3, 2], vertical_alignment="bottom")
         with _troca_prod_col:
             with st.form(key=f"troca_prod_search_form_{sufixo_troca}"):
-                _q_prod_t = st.text_input("Buscar produto por código ou descrição", key=f"troca_prod_search_{sufixo_troca}", placeholder="Digite código exato ou parte da descrição...")
+                _q_prod_t = st.text_input("Buscar produto por código ou descrição", key=f"troca_prod_search_{sufixo_troca}", placeholder="")
                 _q_prod_t_btn = st.form_submit_button("🔎 Pesquisar")
             if _q_prod_t_btn:
                 st.session_state[f"troca_prod_search_result_{sufixo_troca}"] = _q_prod_t.strip()
@@ -4123,13 +4123,12 @@ else:
                 st.session_state[_kp] = None
             if _matches_t:
                 _prod_sel=st.selectbox("Resultados encontrados", [None]+_matches_t,
-                    format_func=lambda x: "Selecione o produto..." if x is None else f"{x[2]} | Código: {x[0] or '—'} | Barras: {x[1] or '—'}",
+                    format_func=lambda x: "" if x is None else f"{x[2]} | Código: {x[0] or '—'} | Barras: {x[1] or '—'}",
                     key=_kp,on_change=_troca_prod_change)
             elif _query_t:
                 st.info("Nenhum produto encontrado. Código interno e código de barras são pesquisados por correspondência exata.")
                 _prod_sel=None
             else:
-                st.caption("Digite a pesquisa e pressione Enter ou Pesquisar para listar os produtos.")
                 _prod_sel=None
         with _troca_scan_col:
             _scan_key_t=f"troca_camera_scan_{sufixo_troca}"
@@ -4412,21 +4411,21 @@ else:
                     data_hoje_str = datetime.now(ZoneInfo("America/Manaus")).strftime("%Y%m%d%H%M%S")
                     st.session_state[f"num_rom_auto_{k_suffix}"] = f"ROM-{data_hoje_str}"
                 num_romaneio = st.text_input("Número do Romaneio", value=st.session_state[f"num_rom_auto_{k_suffix}"], disabled=True, key=f"num_rom_{k_suffix}")
-                tipo_operacao = st.selectbox("Tipo de Operação", ["", "Compra", "Bonificação", "Transferência", "Transferência/Bonificação", "Troca por Troca"], index=0, key=f"tipo_op_{k_suffix}", placeholder="Selecione o tipo...")
+                tipo_operacao = st.selectbox("Tipo de Operação", ["", "Compra", "Bonificação", "Transferência", "Transferência/Bonificação", "Troca por Troca"], index=0, key=f"tipo_op_{k_suffix}", placeholder="")
             with col2:
                 data_rec_val = seletor_data_unificado("Data do Recebimento", f"rec_{k_suffix}")
                 data_rec_str = data_rec_val.strftime("%d/%m/%Y") if data_rec_val else ""
 
                 if tipo_operacao in ["Transferência", "Transferência/Bonificação"]:
-                    loja_origem = st.selectbox("Loja de Origem (Saiu)", ["", "LOJA 02 NOVA CIDADE", "LOJA 03 TERRA NOVA", "LOJA 04 MANOA", "LOJA 05 ZUMBI", "LOJA 06 OSWALDO FROTA", "LOJA 07 MOSAICO"], index=0, placeholder="Selecione a origem...", key=f"loja_orig_{k_suffix}")
-                    loja_destino = st.selectbox("Loja de Destino (Entrou)", ["", "LOJA 02 NOVA CIDADE", "LOJA 03 TERRA NOVA", "LOJA 04 MANOA", "LOJA 05 ZUMBI", "LOJA 06 OSWALDO FROTA", "LOJA 07 MOSAICO"], index=0, placeholder="Selecione o destino...", key=f"loja_dest_{k_suffix}")
+                    loja_origem = st.selectbox("Loja de Origem (Saiu)", ["", "LOJA 02 NOVA CIDADE", "LOJA 03 TERRA NOVA", "LOJA 04 MANOA", "LOJA 05 ZUMBI", "LOJA 06 OSWALDO FROTA", "LOJA 07 MOSAICO"], index=0, placeholder="", key=f"loja_orig_{k_suffix}")
+                    loja_destino = st.selectbox("Loja de Destino (Entrou)", ["", "LOJA 02 NOVA CIDADE", "LOJA 03 TERRA NOVA", "LOJA 04 MANOA", "LOJA 05 ZUMBI", "LOJA 06 OSWALDO FROTA", "LOJA 07 MOSAICO"], index=0, placeholder="", key=f"loja_dest_{k_suffix}")
                     loja = f"{loja_origem} -> {loja_destino}"
                 else:
                     loja_origem = ""
                     loja_destino = ""
                     lista_lojas_opc = ["", "LOJA 02 NOVA CIDADE", "LOJA 03 TERRA NOVA", "LOJA 04 MANOA", "LOJA 05 ZUMBI", "LOJA 06 OSWALDO FROTA", "LOJA 07 MOSAICO"]
                     idx_loja_login = lista_lojas_opc.index(loja_atual_usuario) if loja_atual_usuario in lista_lojas_opc else 0
-                    loja = st.selectbox("Loja", lista_lojas_opc, index=idx_loja_login, placeholder="Selecione a loja...", key=f"loja_{k_suffix}")
+                    loja = st.selectbox("Loja", lista_lojas_opc, index=idx_loja_login, placeholder="", key=f"loja_{k_suffix}")
             with col3:
                 # Um único seletor pesquisável; o texto exibido contém nome e código,
                 # permitindo localizar o fornecedor sem campo de pesquisa duplicado.
@@ -4437,7 +4436,7 @@ else:
                     "Fornecedor / Entregador Cadastrado",
                     options=_forns_opcoes,
                     index=_idx_forn,
-                    format_func=lambda n: "Digite o nome ou código do fornecedor..." if not n else f"{n} | Código: {forn_por_nome.get(n, '')}",
+                    format_func=lambda n: "" if not n else f"{n} | Código: {forn_por_nome.get(n, '')}",
                     key=f"sel_forn_{k_suffix}",
                     on_change=atualizar_por_select
                 )
@@ -4459,7 +4458,7 @@ else:
                     st.session_state[tel_key] = fmt
                 tel_fornecedor = st.text_input("Telefone de Contato (Opcional)", placeholder="", key=tel_key, on_change=formatar_tel)
             with col_tel2:
-                pag_a_vista = st.selectbox("Pagamento à Vista?", ["", "SIM", "NÃO"], index=0, placeholder="Selecione...", key=f"pag_vista_{k_suffix}")
+                pag_a_vista = st.selectbox("Pagamento à Vista?", ["", "SIM", "NÃO"], index=0, placeholder="", key=f"pag_vista_{k_suffix}")
             
             fornecedor = fornecedor_sel
             data_pag_str = ""
@@ -4478,7 +4477,7 @@ else:
             _prod_col, _scan_col = st.columns([3, 2], vertical_alignment="bottom")
             with _prod_col:
                 with st.form(key=f"rom_prod_search_form_{k_suffix}_{i_suffix}"):
-                    _search_prod = st.text_input("Buscar produto por código ou descrição", key=f"rom_prod_search_{k_suffix}_{i_suffix}", placeholder="Digite código exato ou parte da descrição...")
+                    _search_prod = st.text_input("Buscar produto por código ou descrição", key=f"rom_prod_search_{k_suffix}_{i_suffix}", placeholder="")
                     _search_prod_btn = st.form_submit_button("🔎 Pesquisar")
                 if _search_prod_btn:
                     st.session_state[f"rom_prod_search_result_{k_suffix}_{i_suffix}"] = _search_prod.strip()
@@ -4496,12 +4495,11 @@ else:
                 elif _prod_widget_key in st.session_state and st.session_state[_prod_widget_key] not in _matches_rom:
                     st.session_state[_prod_widget_key] = ""
                 if _matches_rom:
-                    prod_label_sel = st.selectbox("Resultados encontrados", options=[""] + _matches_rom, index=0, placeholder="Selecione o produto...", key=_prod_widget_key)
+                    prod_label_sel = st.selectbox("Resultados encontrados", options=[""] + _matches_rom, index=0, placeholder="", key=_prod_widget_key)
                 elif _qprod:
                     st.info("Nenhum produto encontrado. Código interno e código de barras são pesquisados por correspondência exata.")
                     prod_label_sel = ""
                 else:
-                    st.caption("Digite a pesquisa e pressione Enter ou Pesquisar para listar os produtos.")
                     prod_label_sel = ""
             with _scan_col:
                 _scan_key_rom=f"rom_camera_scan_{k_suffix}_{i_suffix}"
@@ -5017,16 +5015,16 @@ else:
                     num_nota_bonf = st.text_input("N° Nota Fiscal", placeholder="", key=f"bonf_nota_{bf_suf}")
                     lista_lojas_cad_b = ["", "LOJA 02 NOVA CIDADE", "LOJA 03 TERRA NOVA", "LOJA 04 MANOA", "LOJA 05 ZUMBI", "LOJA 06 OSWALDO FROTA", "LOJA 07 MOSAICO"]
                     idx_l_cad_b = lista_lojas_cad_b.index(loja_atual_usuario) if loja_atual_usuario in lista_lojas_cad_b else 0
-                    loja_bonf = st.selectbox("Loja", lista_lojas_cad_b, index=idx_l_cad_b, placeholder="Selecione a loja...", key=f"loja_bonf_sel_{bf_suf}")
+                    loja_bonf = st.selectbox("Loja", lista_lojas_cad_b, index=idx_l_cad_b, placeholder="", key=f"loja_bonf_sel_{bf_suf}")
                 with col_b2:
                     valor_bonf_str = st.text_input("Valor da Bonificação (R$)", placeholder="", key=f"bonf_val_{bf_suf}")
-                    tipo_bonf_sel = st.selectbox("Tipo de Bonificação", ["", "Bonificação", "Transferência de Bonificação"], index=0, placeholder="Selecione o tipo...", key=f"tipo_bonf_input_sel_{bf_suf}")
+                    tipo_bonf_sel = st.selectbox("Tipo de Bonificação", ["", "Bonificação", "Transferência de Bonificação"], index=0, placeholder="", key=f"tipo_bonf_input_sel_{bf_suf}")
                 with col_b3:
-                    prod_bonf = st.selectbox("Produto Hortifrúti", options=[""] + lista_opcoes_prod, index=0, placeholder="Selecione o produto...", key=f"bonf_prod_{bf_suf}")
+                    prod_bonf = st.selectbox("Produto Hortifrúti", options=[""] + lista_opcoes_prod, index=0, placeholder="", key=f"bonf_prod_{bf_suf}")
                     anexo_bonf = st.file_uploader("Anexar NF (PDF ou Imagem)", type=["pdf", "png", "jpg", "jpeg"], key=f"bonf_anx_{bf_suf}")
 
                 col_dt1, col_dt2, col_dt3 = st.columns([1.5, 1.5, 1.5])
-                with col_dt1: status_bonf = st.selectbox("STATUS", ["", "Disponível", "Parcialmente Utilizada", "Totalmente Utilizada"], index=0, placeholder="Selecione o status...", key=f"bonf_st_{bf_suf}")
+                with col_dt1: status_bonf = st.selectbox("STATUS", ["", "Disponível", "Parcialmente Utilizada", "Totalmente Utilizada"], index=0, placeholder="", key=f"bonf_st_{bf_suf}")
                 with col_dt2: 
                     data_entrada_manual = seletor_data_unificado("Data de Entrada (Livre)", f"cad_bonf_dt_{bf_suf}", dentro_de_form=True)
                 with col_dt3:
@@ -5091,10 +5089,10 @@ else:
 
         with st.expander("🔍 Filtros de Busca", expanded=True):
             f_col1, f_col2, f_col3, f_col4 = st.columns(4)
-            with f_col1: f_nota = st.text_input("Filtrar por N° Nota", value="", placeholder="N° da nota...", key="f_nota_bonf")
-            with f_col2: f_loja = st.selectbox("Filtrar por Loja", options=lista_lojas_filtro_bonf, index=idx_filtro_bonf, placeholder="Selecione...", key="f_loja_bonf")
-            with f_col3: f_status = st.selectbox("Filtrar por Status", ["TODOS", "Disponível", "Parcialmente Utilizada", "Totalmente Utilizada"], placeholder="Selecione...", key="f_status_bonf")
-            with f_col4: f_prod = st.text_input("Filtrar por Produto", value="", placeholder="Produto...", key="f_prod_bonf")
+            with f_col1: f_nota = st.text_input("Filtrar por N° Nota", value="", placeholder="", key="f_nota_bonf")
+            with f_col2: f_loja = st.selectbox("Filtrar por Loja", options=lista_lojas_filtro_bonf, index=idx_filtro_bonf, placeholder="", key="f_loja_bonf")
+            with f_col3: f_status = st.selectbox("Filtrar por Status", ["TODOS", "Disponível", "Parcialmente Utilizada", "Totalmente Utilizada"], placeholder="", key="f_status_bonf")
+            with f_col4: f_prod = st.text_input("Filtrar por Produto", value="", placeholder="", key="f_prod_bonf")
 
         with spinner_supernova("Carregando registros de bonificação..."):
             df_bonf = _carregar_bonificacoes_cached().copy()
@@ -5424,8 +5422,8 @@ else:
                     nf_b_entrada_sel = st.selectbox("NF de B. ENTRADA", options=opcoes_nf_entrada, key=f"bx_nf_ent_{bx_suf}")
                     prod_hort_sel = st.selectbox("Produto Hortifrúti", options=[""] + lista_opcoes_prod_v, index=0, key=f"bx_prod_{bx_suf}")
                 with col_m3:
-                    qtd_kg_cx_str = st.text_input("Qtd (kg/cx)", value="", placeholder="0,000", key=f"bx_qtd_{bx_suf}")
-                    valor_total_avaria_str = st.text_input("Valor Total Avaria (R$)", value="", placeholder="0,00", key=f"bx_val_{bx_suf}")
+                    qtd_kg_cx_str = st.text_input("Qtd (kg/cx)", value="", placeholder="", key=f"bx_qtd_{bx_suf}")
+                    valor_total_avaria_str = st.text_input("Valor Total Avaria (R$)", value="", placeholder="", key=f"bx_val_{bx_suf}")
                     nf_baixa_file = st.file_uploader("NF da baixa (Anexo)", type=["pdf", "png", "jpg", "jpeg"], key=f"bx_file_{bx_suf}")
 
                 col_dm1, col_dm2 = st.columns(2)
@@ -5538,9 +5536,9 @@ else:
 
         with st.expander("🔍 Filtros da Planilha de Baixas", expanded=True):
             fb1, fb2, fb3 = st.columns(3)
-            with fb1: f_loja_bx = st.selectbox("Filtrar por Loja", options=lista_lojas_filtro_bx, index=idx_filtro_bx, placeholder="Selecione...")
-            with fb2: f_ref_bx = st.text_input("Filtrar por Ref. Bon.", value="", placeholder="Referência...")
-            with fb3: f_prod_bx = st.text_input("Filtrar por Produto", value="", placeholder="Produto...")
+            with fb1: f_loja_bx = st.selectbox("Filtrar por Loja", options=lista_lojas_filtro_bx, index=idx_filtro_bx, placeholder="")
+            with fb2: f_ref_bx = st.text_input("Filtrar por Ref. Bon.", value="", placeholder="")
+            with fb3: f_prod_bx = st.text_input("Filtrar por Produto", value="", placeholder="")
 
         with spinner_supernova("Carregando tabela de baixas..."):
             df_bx_table = _carregar_baixas_avarias_cached().copy()
@@ -5746,8 +5744,8 @@ else:
                 with col_f0:
                     lista_tipos_op_bi = ["TODOS OS TIPOS", "Compra", "Bonificação", "Transferência", "Transferência/Bonificação", "Troca por Troca"]
                     tipo_op_bi_sel = st.selectbox("Tipo de Operação", options=lista_tipos_op_bi, index=0, key="rel_filter_tipo_op")
-                with col_f1: loja_sel = st.selectbox("Filtrar por Loja", ["TODAS AS LOJAS"] + list(df_roms["loja"].unique()), placeholder="Selecione...", key="rel_filter_loja")
-                with col_f2: prod_sel = st.selectbox("Filtrar por Produto", ["TODOS OS PRODUTOS"] + sorted(list(df_itens["produto"].unique())), placeholder="Selecione...", key="rel_filter_prod")
+                with col_f1: loja_sel = st.selectbox("Filtrar por Loja", ["TODAS AS LOJAS"] + list(df_roms["loja"].unique()), placeholder="", key="rel_filter_loja")
+                with col_f2: prod_sel = st.selectbox("Filtrar por Produto", ["TODOS OS PRODUTOS"] + sorted(list(df_itens["produto"].unique())), placeholder="", key="rel_filter_prod")
                 with col_f3:
                     dt_min = df_roms['data_dt'].min() if not df_roms['data_dt'].isna().all() else datetime(1900, 1, 1).date()
                     dt_inicio = seletor_data_unificado("Data Início", "bi_ini")
