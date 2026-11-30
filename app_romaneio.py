@@ -1667,6 +1667,12 @@ def _thread_key_google_chat(tipo, referencia):
     return f"horticontrol-{tipo_key}-{ref_key}"
 
 
+def _rotulo_nova_bonificacao(tipo):
+    if "transferência" in str(tipo or "").strip().lower():
+        return "NOVA TRANSFERÊNCIA DE BONIFICAÇÃO CADASTRADA"
+    return "NOVA BONIFICAÇÃO CADASTRADA"
+
+
 def _enviar_fluxo_teste_chat(tipo, referencia, mensagens):
     thread_key = _thread_key_google_chat(tipo, referencia)
     for indice, mensagem in enumerate(mensagens, start=1):
@@ -3820,6 +3826,7 @@ else:
                         ("📋 *ATUALIZAÇÃO DO ROMANEIO*\n"
                          f"Romaneio: {_num_rom_test}\nFornecedor: FORNECEDOR DE TESTE\n"
                          "Status anterior: Pendente\nNovo status: Nota Emitida\n"
+                         f"Data da atualização: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y %H:%M:%S')}\n"
                          f"Atualizado por: {user_info['nome']}")
                     ]
                     _ok_test, _enviadas_test, _total_test, _ = _enviar_fluxo_teste_chat("romaneio", _num_rom_test, _msgs_rom_test)
@@ -3840,6 +3847,7 @@ else:
                          f"Controle: {_num_troca_test}\nLoja: {loja_atual_usuario}\n"
                          "Fornecedor: FORNECEDOR DE TESTE\nStatus anterior: Troca pendente\n"
                          "Novo status: Troca realizada\n"
+                         f"Data da atualização: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y %H:%M:%S')}\n"
                          f"Atualizado por: {user_info['nome']}\nObservação: Teste de notificação")
                     ]
                     _ok_test, _enviadas_test, _total_test, _ = _enviar_fluxo_teste_chat("troca", _num_troca_test, _msgs_troca_test)
@@ -3849,38 +3857,51 @@ else:
                         st.error(f"Falha na mensagem {_enviadas_test}/{_total_test} do teste. Consulte os Logs do Streamlit.")
             with _cols_test_chat[2]:
                 if st.button("🧪 Testar Bonificação + Baixa", key="btn_testar_fluxo_bonf_baixa_chat", use_container_width=True):
-                    _nf_test = f"NF-TESTE-{_stamp_test_chat}"
-                    _controle_baixa_test = f"BAIXA-TESTE-{_stamp_test_chat}"
-                    _rom_test_ref = f"ROM-TESTE-{_stamp_test_chat}"
-                    _ref_bonf_test = f"CTRL-TESTE-{_stamp_test_chat}"
-                    _data_test = datetime.now(ZoneInfo("America/Manaus")).strftime("%d/%m/%Y %H:%M")
-                    _msgs_bonf_baixa_test = [
-                        ("🎁 *NOVA BONIFICAÇÃO / TRANSFERÊNCIA CADASTRADA*\n"
+                    _nf_test = f"NF-ENTRADA-TESTE-{_stamp_test_chat}"
+                    _nf_transferencia_test = f"NF-TRANSFERENCIA-TESTE-{_stamp_test_chat}"
+                    _data_test = datetime.now(ZoneInfo("America/Manaus")).strftime("%d/%m/%Y %H:%M:%S")
+                    _msgs_bonf_test = [
+                        (f"🎁 *{_rotulo_nova_bonificacao('Bonificação')}*\n"
                          f"Nota fiscal: {_nf_test}\nTipo: Bonificação\nLoja: {loja_atual_usuario}\n"
                          "Produto: PRODUTO DE TESTE\nValor: R$ 100,00\nStatus: Disponível\n"
                          f"Data de entrada: {_data_test}"),
                         ("✏️ *ATUALIZAÇÃO DE BONIFICAÇÃO*\n"
                          f"Nota fiscal: {_nf_test}\nLoja: {loja_atual_usuario}\n"
                          "Status anterior: Disponível\nNovo status: Parcialmente Utilizada\n"
-                         f"Atualizado por: {user_info['nome']}"),
+                         f"Data da atualização: {_data_test}\nAtualizado por: {user_info['nome']}")
+                    ]
+                    _msgs_transferencia_test = [
+                        (f"🎁 *{_rotulo_nova_bonificacao('Transferência de Bonificação')}*\n"
+                         f"Nota fiscal de transferência: {_nf_transferencia_test}\n"
+                         f"Loja: {loja_atual_usuario}\nProduto: PRODUTO DE TESTE\n"
+                         "Valor: R$ 100,00\nStatus: Disponível\n"
+                         f"Data de entrada: {_data_test}")
+                    ]
+                    _msgs_baixa_test = [
                         ("📉 *NOVA BAIXA DE AVARIA REGISTRADA*\n"
                          f"Loja: {loja_atual_usuario}\nData: {_data_test}\n"
-                         f"Referência de bonificação/transferência: {_ref_bonf_test}\n"
-                         f"NF de entrada: {_nf_test}\nControle da baixa: {_controle_baixa_test}\n"
-                         f"Romaneio relacionado: {_rom_test_ref}\nProduto: PRODUTO DE TESTE\n"
-                         "Quantidade: 1,000 kg/cx\nValor da avaria: R$ 25,00\nSaldo restante da nota: R$ 75,00"),
+                         f"Nota de transferência de bonificação: {_nf_transferencia_test}\n"
+                         "Status da nota de transferência: Totalmente Utilizada\n"
+                         f"NF de entrada de bonificação: {_nf_test}\n"
+                         "Produto: PRODUTO DE TESTE\nQuantidade: 1,000 kg/cx\n"
+                         "Valor da avaria: R$ 25,00\nSaldo restante da nota de entrada: R$ 75,00\n"
+                         "Status da nota de entrada: Parcialmente Utilizada"),
                         ("✏️ *ATUALIZAÇÃO DE BAIXA DE AVARIA*\n"
-                         f"Controle da baixa: {_controle_baixa_test}\n"
-                         f"Referência de bonificação/transferência: {_ref_bonf_test}\n"
-                         f"NF de entrada: {_nf_test}\nRomaneio relacionado: {_rom_test_ref}\n"
-                         "Status: Baixa atualizada\nSaldo restante da nota: R$ 70,00\n"
-                         f"Atualizado por: {user_info['nome']}")
+                         f"NF de entrada de bonificação: {_nf_test}\n"
+                         "Produto: PRODUTO DE TESTE\nSaldo restante da nota de entrada: R$ 70,00\n"
+                         "Status da nota de entrada: Parcialmente Utilizada\n"
+                         f"Data da atualização: {_data_test}\nAtualizado por: {user_info['nome']}")
                     ]
-                    _ok_test, _enviadas_test, _total_test, _ = _enviar_fluxo_teste_chat("bonificacao", _nf_test, _msgs_bonf_baixa_test)
+                    _ok_bonf_test, _enviadas_bonf, _total_bonf, _ = _enviar_fluxo_teste_chat("bonificacao", _nf_test, _msgs_bonf_test)
+                    _ok_transfer_test, _enviadas_transfer, _total_transfer, _ = _enviar_fluxo_teste_chat("bonificacao", _nf_transferencia_test, _msgs_transferencia_test)
+                    _ok_baixa_test, _enviadas_baixa, _total_baixa, _ = _enviar_fluxo_teste_chat("bonificacao", _nf_test, _msgs_baixa_test)
+                    _ok_test = _ok_bonf_test and _ok_transfer_test and _ok_baixa_test
+                    _enviadas_test = _enviadas_bonf + _enviadas_transfer + _enviadas_baixa
+                    _total_test = _total_bonf + _total_transfer + _total_baixa
                     if _ok_test:
-                        st.success(f"Fluxo de bonificação e baixa enviado: {_enviadas_test}/{_total_test} mensagens na mesma conversa.")
+                        st.success(f"Fluxo enviado: {_enviadas_test}/{_total_test} mensagens. A nota de transferência foi citada na abertura da baixa; atualizações seguem pela NF de entrada.")
                     else:
-                        st.error(f"Falha na mensagem {_enviadas_test}/{_total_test} do teste. Consulte os Logs do Streamlit.")
+                        st.error(f"Envio parcial: {_enviadas_test}/{_total_test} mensagens. Consulte os Logs do Streamlit para identificar a etapa que falhou.")
 
             st.markdown("---")
             st.markdown("### 🔔 Notificações Nativas")
@@ -4416,6 +4437,7 @@ else:
                             _msg_status=("🔁 ATUALIZAÇÃO DA TRATATIVA DE TROCA POR AVARIA\n"
                                 +f"Controle: {_rowc['numero_controle']}\nLoja: {_rowc['setor_loja']}\n"
                                 +f"Fornecedor: {_rowc['fornecedor']}\nStatus anterior: {_curstatus}\nNovo status: {_newstatus}\n"
+                                +f"Data da atualização: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y %H:%M:%S')}\n"
                                 +f"Atualizado por: {user_info['nome']}\nObservação: {_obs_status.strip() or '—'}")
                             _chat_status_ok=enviar_notificacao_google_chat(_msg_status,thread_key=_thread_key)
                             if st.session_state.get("notif_desktop_toggle",False):
@@ -4953,6 +4975,7 @@ else:
                                                                 _msg_rom_status=("📋 ATUALIZAÇÃO DO ROMANEIO RELACIONADO À TRATATIVA\n"
                                                                     +f"Romaneio: {_thread_ref_rom}\nFornecedor: {row_sel.get('fornecedor') or 'N/A'}\n"
                                                                     +f"Status anterior: {_status_rom_ant}\nNovo status: {novo_st_sel}\n"
+                                                                    +f"Data da atualização: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y %H:%M:%S')}\n"
                                                                     +f"Atualizado por: {user_info['nome']}")
                                                                 _chat_rom_ok=enviar_notificacao_google_chat(_msg_rom_status,thread_key=_thread_key_rom)
                                                             else:
@@ -5140,7 +5163,7 @@ else:
                                 conn_b.commit()
                                 st.cache_data.clear()
                                 mensagem_bonificacao_chat = (
-                                    "🎁 *NOVA BONIFICAÇÃO / TRANSFERÊNCIA CADASTRADA*\n"
+                                    f"🎁 *{_rotulo_nova_bonificacao(tipo_bonf_sel)}*\n"
                                     f"Nota fiscal: {num_nota_bonf.strip()}\n"
                                     f"Tipo: {tipo_bonf_sel}\n"
                                     f"Loja: {loja_bonf}\n"
@@ -5325,6 +5348,7 @@ else:
                                     f"Loja: {nova_loja_nota}\n"
                                     f"Produto: {novo_prod_nota}\n"
                                     f"Status anterior: {reg_obj_atual['status']}\nNovo status: {novo_st_nota}\n"
+                                    f"Data da atualização: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y %H:%M:%S')}\n"
                                     f"Atualizado por: {user_info['nome']}"
                                 )
                                 _chat_bonf_atualizada_ok = enviar_notificacao_google_chat(
@@ -5597,6 +5621,7 @@ else:
                                         "UPDATE bonificacoes SET status = 'Totalmente Utilizada' WHERE TRIM(numero_nota) = TRIM(%s) AND LOWER(tipo_bonificacao) LIKE '%%transferência%%'" if db_tins == "postgres" else "UPDATE bonificacoes SET status = 'Totalmente Utilizada' WHERE TRIM(numero_nota) = TRIM(?) AND LOWER(tipo_bonificacao) LIKE '%transferência%'",
                                         (str(ref_bon_transf).strip(),)
                                     )
+                                    _transferencia_bonificacao_atualizada = cursor_ins.rowcount > 0
 
                                     conn_ins.commit()
                                     st.cache_data.clear()
@@ -5604,12 +5629,14 @@ else:
                                         "📉 *NOVA BAIXA DE AVARIA REGISTRADA*\n"
                                         f"Loja: {lojas_baixa_sel}\n"
                                         f"Data: {data_hora_baixa_str}\n"
-                                        f"Referência de bonificação/transferência: {str(ref_bon_transf).strip()}\n"
-                                        f"NF de entrada: {nf_b_entrada_sel}\n"
+                                        f"Nota de transferência de bonificação: {str(ref_bon_transf).strip()}\n"
+                                        f"Status da nota de transferência: {'Totalmente Utilizada' if _transferencia_bonificacao_atualizada else 'Sem transferência cadastrada com essa referência'}\n"
+                                        f"NF de entrada de bonificação: {nf_b_entrada_sel}\n"
                                         f"Produto: {prod_hort_sel}\n"
                                         f"Quantidade: {qtd_val_f:,.3f} kg/cx\n"
                                         f"Valor da avaria: R$ {val_avaria_f:,.2f}\n"
-                                        f"Saldo restante da nota: R$ {novo_saldo_restante_nota:,.2f}"
+                                        f"Saldo restante da nota de entrada: R$ {novo_saldo_restante_nota:,.2f}\n"
+                                        f"Status da nota de entrada: {st_auto_l2}"
                                     )
                                     _baixa_chat_ok = enviar_notificacao_google_chat(mensagem_baixa_chat, thread_key=_thread_key_google_chat("bonificacao", nf_b_entrada_sel))
                                     st.session_state["baixa_form_suffix"] += 1
@@ -5785,13 +5812,14 @@ else:
                                         conn_up_bx.commit()
                                         st.cache_data.clear()
                                         _msg_baixa_atualizada = (
-                                            "✏️ *BAIXA DE AVARIA ATUALIZADA*\n"
-                                            f"Controle/referência: {reg_bx_atual['ref_bon_transferen']}\n"
-                                            f"NF de entrada anterior: {reg_bx_atual['nf_b_entrada']}\nNova NF de entrada: {nova_nf_b_entrada}\n"
-                                            f"Referência de bonificação/transferência: {novo_ref_bx}\n"
+                                            "✏️ *ATUALIZAÇÃO DE BAIXA DE AVARIA*\n"
+                                            f"NF de entrada de bonificação anterior: {reg_bx_atual['nf_b_entrada']}\n"
+                                            f"NF de entrada de bonificação atual: {nova_nf_b_entrada}\n"
                                             f"Loja: {nova_loja_bx}\nProduto: {novo_prod_bx}\n"
                                             f"Quantidade: {q_f_ed:,.3f} kg/cx\nValor da avaria: R$ {v_f_ed:,.2f}\n"
-                                            f"Saldo restante da nota: R$ {novo_saldo_restante_ed:,.2f}\n"
+                                            f"Saldo restante da nota de entrada: R$ {novo_saldo_restante_ed:,.2f}\n"
+                                            f"Status da nota de entrada: {'Totalmente Utilizada' if novo_saldo_restante_ed <= 0 else 'Parcialmente Utilizada'}\n"
+                                            f"Data da atualização: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y %H:%M:%S')}\n"
                                             f"Atualizado por: {user_info['nome']}"
                                         )
                                         _chat_baixa_atualizada_ok = enviar_notificacao_google_chat(
