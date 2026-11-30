@@ -1676,9 +1676,14 @@ def _rotulo_nova_bonificacao(tipo):
 def _enviar_fluxo_teste_chat(tipo, referencia, mensagens):
     thread_key = _thread_key_google_chat(tipo, referencia)
     for indice, mensagem in enumerate(mensagens, start=1):
+        # Webhooks do Google Chat compartilham o limite de 1 envio por segundo no espaço.
+        # Aguarda entre as chamadas para evitar falhas por excesso de requisições.
+        if indice > 1:
+            time_module.sleep(1.1)
         mensagem_teste = f"🧪 *TESTE DO HORTICONTROL — NÃO É UM REGISTRO REAL*\n{mensagem}"
         if not enviar_notificacao_google_chat(mensagem_teste, thread_key=thread_key):
-            return False, indice, len(mensagens), thread_key
+            print(f"GOOGLE CHAT TESTE: falha no fluxo {tipo}, mensagem {indice}/{len(mensagens)}.")
+            return False, indice - 1, len(mensagens), thread_key
     return True, len(mensagens), len(mensagens), thread_key
 
 
@@ -3903,7 +3908,16 @@ else:
                     if _ok_test:
                         st.success(f"Fluxo enviado: {_enviadas_test}/{_total_test} mensagens. A nota de transferência foi citada na abertura da baixa; atualizações seguem pela NF de entrada.")
                     else:
-                        st.error(f"Envio parcial: {_enviadas_test}/{_total_test} mensagens. Consulte os Logs do Streamlit para identificar a etapa que falhou.")
+                        if not _ok_bonf_test:
+                            _etapa_falha_test = f"bonificação, mensagem {_enviadas_bonf + 1}/{_total_bonf}"
+                            _enviadas_test = _enviadas_bonf
+                        elif not _ok_transfer_test:
+                            _etapa_falha_test = f"transferência, mensagem {_enviadas_transfer + 1}/{_total_transfer}"
+                            _enviadas_test = _enviadas_bonf + _enviadas_transfer
+                        else:
+                            _etapa_falha_test = f"baixa, mensagem {_enviadas_baixa + 1}/{_total_baixa}"
+                            _enviadas_test = _enviadas_bonf + _enviadas_transfer + _enviadas_baixa
+                        st.error(f"Envio parcial: {_enviadas_test}/{_total_test} mensagens concluídas. Falha na etapa de {_etapa_falha_test}. Consulte os Logs do Streamlit para o detalhe do Google Chat.")
 
             st.markdown("---")
             st.markdown("### 🔔 Notificações Nativas")
