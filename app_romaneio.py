@@ -4225,32 +4225,8 @@ else:
         st.caption("As trocas ficam organizadas por loja. Selecione a pasta da loja e depois o registro para consultar ou atualizar.")
         _conn_c,_db_c=get_db_connection()
         try:
-            # Corrige bancos antigos que ainda não possuem a coluna da foto.
-            _sql_foto_troca = (
-                "ALTER TABLE troca_avarias ADD COLUMN IF NOT EXISTS foto_operacao_b64 TEXT"
-                if _db_c == "postgres"
-                else "ALTER TABLE troca_avarias ADD COLUMN foto_operacao_b64 TEXT"
-            )
-            try:
-                _cur_mig_troca = _conn_c.cursor()
-                if _db_c == "sqlite":
-                    _colunas_troca = [r[1] for r in _cur_mig_troca.execute("PRAGMA table_info(troca_avarias)").fetchall()]
-                    if "foto_operacao_b64" not in _colunas_troca:
-                        _cur_mig_troca.execute(_sql_foto_troca)
-                else:
-                    _cur_mig_troca.execute(_sql_foto_troca)
-                _conn_c.commit()
-            except Exception:
-                # Sem permissão de alteração: a consulta continua sem exibir a foto.
-                try: _conn_c.rollback()
-                except Exception: pass
-            try:
-                _df_t=pd.read_sql_query("SELECT id,numero_controle,data_operacao,setor_loja,fornecedor,codigo_fornecedor,conferente,observacoes,status,foto_operacao_b64,assinatura_responsavel_b64,assinatura_fornecedor_b64 FROM troca_avarias ORDER BY id DESC",_conn_c)
-            except Exception:
-                try: _conn_c.rollback()
-                except Exception: pass
-                _df_t=pd.read_sql_query("SELECT id,numero_controle,data_operacao,setor_loja,fornecedor,codigo_fornecedor,conferente,observacoes,status FROM troca_avarias ORDER BY id DESC",_conn_c)
-                _df_t["foto_operacao_b64"] = None
+            # Carrega apenas os dados leves da lista; anexos são buscados no registro selecionado.
+            _df_t=pd.read_sql_query("SELECT id,numero_controle,data_operacao,setor_loja,fornecedor,codigo_fornecedor,conferente,observacoes,status FROM troca_avarias ORDER BY id DESC",_conn_c)
         finally: _conn_c.close()
         if _df_t.empty:
             st.info("Ainda não há trocas registradas.")
@@ -4268,11 +4244,20 @@ else:
             if _sel_t:
                 _idc=_sel_t[0]; _rowc=_df_loja_t[_df_loja_t["id"]==_idc].iloc[0]
                 st.markdown(f"### Tratativa — Controle {_rowc['numero_controle']}")
+                _conn_det,_db_det=get_db_connection()
+                try:
+                    _q_det="SELECT foto_operacao_b64,assinatura_responsavel_b64,assinatura_fornecedor_b64 FROM troca_avarias WHERE id = %s" if _db_det=="postgres" else "SELECT foto_operacao_b64,assinatura_responsavel_b64,assinatura_fornecedor_b64 FROM troca_avarias WHERE id = ?"
+                    _cur_det=_conn_det.cursor()
+                    _cur_det.execute(_q_det,(int(_idc) if _db_det=="postgres" else _idc,))
+                    _det_troca=_cur_det.fetchone()
+                finally: _conn_det.close()
+                _foto_t_consulta=_det_troca[0] if _det_troca else None
+                _sig_resp_consulta=_det_troca[1] if _det_troca else ""
+                _sig_forn_consulta=_det_troca[2] if _det_troca else ""
                 st.write(f"**Loja:** {_rowc['setor_loja']}")
                 st.write(f"**Fornecedor:** {_rowc['fornecedor']} | **Código:** {_rowc['codigo_fornecedor'] or 'N/A'}")
                 st.write(f"**Responsável:** {_rowc['conferente']}")
                 st.write(f"**Observações:** {_rowc['observacoes'] or '—'}")
-                _foto_t_consulta = _rowc.get("foto_operacao_b64")
                 if _foto_t_consulta:
                     try: st.image(base64.b64decode(_foto_t_consulta), caption="Foto registrada na operação", use_container_width=True)
                     except Exception: st.warning("Não foi possível abrir a foto registrada.")
@@ -4301,8 +4286,8 @@ else:
                 _pdf_consulta_bytes = _pdf_termo_troca(
                     _dados_pdf_consulta,
                     _itens_pdf_consulta,
-                    _rowc.get("assinatura_responsavel_b64") or "",
-                    _rowc.get("assinatura_fornecedor_b64") or "",
+                    _sig_resp_consulta or "",
+                    _sig_forn_consulta or "",
                 )
                 _nome_pdf_consulta = re.sub(r"[^A-Za-z0-9_-]", "-", _dados_pdf_consulta["numero"])
                 st.download_button(
