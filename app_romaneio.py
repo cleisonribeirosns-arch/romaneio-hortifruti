@@ -3947,7 +3947,7 @@ else:
                           }});
                         </script>
                         """
-                        components.html(_picker_html_drive, height=220, scrolling=False)
+                        components.html(_picker_html_drive, height=520, scrolling=False)
 
             st.markdown("---")
             st.markdown("### 📣 Teste de envio para o Google Chat")
