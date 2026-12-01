@@ -10,3 +10,4 @@ PyMuPDF>=1.23.0
 psycopg2-binary>=2.9.0
 openpyxl
 google-api-python-client>=2.0.0
+google-auth-oauthlib>=1.2.0
