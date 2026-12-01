@@ -1601,6 +1601,33 @@ def emitir_notificacao_desktop_web(titulo, mensagem):
     """
     components.html(js_code, height=0)
 
+def obter_token_google_drive_picker():
+    """Cria um token de curta duração para autorizar a pasta no Google Picker."""
+    try:
+        cfg = st.secrets.get("google_drive", {})
+        client_id = str(cfg.get("client_id", "")).strip()
+        client_secret = str(cfg.get("client_secret", "")).strip()
+        refresh_token = str(cfg.get("refresh_token", "")).strip()
+        if not all((client_id, client_secret, refresh_token)):
+            return None, "Credenciais OAuth do Google Drive ainda não foram configuradas."
+        from google.auth.transport.requests import Request as GoogleAuthRequest
+        from google.oauth2.credentials import Credentials
+
+        credenciais = Credentials(
+            token=None,
+            refresh_token=refresh_token,
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id=client_id,
+            client_secret=client_secret,
+            scopes=["https://www.googleapis.com/auth/drive.file"],
+        )
+        credenciais.refresh(GoogleAuthRequest())
+        return credenciais.token, None
+    except Exception as erro_drive:
+        print(f"GOOGLE DRIVE PICKER ERRO: {type(erro_drive).__name__}: {str(erro_drive)[:500]}")
+        return None, f"Não foi possível iniciar a autorização do Drive ({type(erro_drive).__name__})."
+
+
 def enviar_anexo_google_drive(nome_arquivo, dados_arquivo, tipo_mime=None):
     """Envia um anexo para a pasta privada do Drive configurada nos Secrets."""
     try:
@@ -1628,7 +1655,7 @@ def enviar_anexo_google_drive(nome_arquivo, dados_arquivo, tipo_mime=None):
             token_uri="https://oauth2.googleapis.com/token",
             client_id=client_id,
             client_secret=client_secret,
-            scopes=["https://www.googleapis.com/auth/drive"],
+            scopes=["https://www.googleapis.com/auth/drive.file"],
         )
         credenciais.refresh(GoogleAuthRequest())
         servico_drive = build("drive", "v3", credentials=credenciais, cache_discovery=False)
@@ -3851,6 +3878,75 @@ else:
                     st.rerun()
                 except Exception as _save_style_error:
                     st.error(f"Não foi possível salvar a aparência: {_save_style_error}")
+
+            st.markdown("---")
+            st.markdown("### 📁 Conectar a pasta de fotos do Google Drive")
+            st.caption("Autorize somente a pasta Fotos Romaneio e Troca. No seletor, escolha essa pasta para permitir que o HortiControl crie anexos nela.")
+            try:
+                _drive_cfg_config = st.secrets.get("google_drive", {})
+            except Exception:
+                _drive_cfg_config = {}
+            if st.button("🔐 Autorizar pasta Fotos Romaneio e Troca", key="btn_authorizar_pasta_google_drive"):
+                _token_picker_drive, _erro_token_picker_drive = obter_token_google_drive_picker()
+                _api_key_picker_drive = str(_drive_cfg_config.get("api_key", "")).strip()
+                _folder_id_config_drive = str(_drive_cfg_config.get("folder_id", "")).strip()
+                if _erro_token_picker_drive:
+                    st.error(_erro_token_picker_drive)
+                elif not _api_key_picker_drive:
+                    st.error("Configure a chave da Google Picker API em [google_drive].api_key nos Secrets do Streamlit.")
+                elif not _folder_id_config_drive:
+                    st.error("Configure o ID da pasta em [google_drive].folder_id nos Secrets do Streamlit.")
+                else:
+                    _picker_html_drive = f"""
+                    <div style="font-family:Arial,sans-serif;padding:8px;color:#222">
+                      <p>Selecione a pasta <b>Fotos Romaneio e Troca</b> nesta janela. O acesso será concedido aos itens escolhidos pelo Google Picker.</p>
+                      <button id="openPickerDrive" style="padding:10px 16px;background:#1a73e8;color:white;border:0;border-radius:6px;cursor:pointer">Abrir seletor do Google Drive</button>
+                      <p id="pickerStatusDrive" style="margin-top:12px"></p>
+                      <input id="pickerFolderIdDrive" readonly style="width:100%;padding:7px;display:none">
+                    </div>
+                    <script src="https://apis.google.com/js/api.js"></script>
+                    <script>
+                      const pickerTokenDrive = {json.dumps(_token_picker_drive)};
+                      const pickerApiKeyDrive = {json.dumps(_api_key_picker_drive)};
+                      const expectedFolderIdDrive = {json.dumps(_folder_id_config_drive)};
+                      function pickerCallbackDrive(data) {{
+                        if (data.action === google.picker.Action.PICKED && data.docs && data.docs.length) {{
+                          const folder = data.docs[0];
+                          const status = document.getElementById("pickerStatusDrive");
+                          const idInput = document.getElementById("pickerFolderIdDrive");
+                          idInput.value = folder.id || "";
+                          idInput.style.display = "block";
+                          if (folder.id === expectedFolderIdDrive) {{
+                            status.textContent = "Pasta correta autorizada: " + (folder.name || "Fotos Romaneio e Troca") + ".";
+                          }} else {{
+                            status.textContent = "A pasta escolhida não corresponde ao ID configurado. Selecione Fotos Romaneio e Troca.";
+                          }}
+                        }}
+                      }}
+                      function abrirPickerDrive() {{
+                        const view = new google.picker.DocsView(google.picker.ViewId.FOLDERS);
+                        view.setIncludeFolders(true);
+                        view.setSelectFolderEnabled(true);
+                        view.setMimeTypes("application/vnd.google-apps.folder");
+                        const picker = new google.picker.PickerBuilder()
+                          .addView(view)
+                          .setOAuthToken(pickerTokenDrive)
+                          .setDeveloperKey(pickerApiKeyDrive)
+                          .setTitle("Selecione Fotos Romaneio e Troca")
+                          .setCallback(pickerCallbackDrive)
+                          .build();
+                        picker.setVisible(true);
+                      }}
+                      document.getElementById("openPickerDrive").addEventListener("click", function() {{
+                        if (window.gapi && gapi.load) {{
+                          gapi.load("picker", {{callback: abrirPickerDrive}});
+                        }} else {{
+                          document.getElementById("pickerStatusDrive").textContent = "Não foi possível carregar o Google Picker. Confira a API e a chave nos Secrets.";
+                        }}
+                      }});
+                    </script>
+                    """
+                    components.html(_picker_html_drive, height=270, scrolling=False)
 
             st.markdown("---")
             st.markdown("### 📣 Teste de envio para o Google Chat")
