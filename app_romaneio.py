@@ -1601,33 +1601,6 @@ def emitir_notificacao_desktop_web(titulo, mensagem):
     """
     components.html(js_code, height=0)
 
-def obter_token_google_drive_picker():
-    """Cria um token de curta duração para autorizar a pasta no Google Picker."""
-    try:
-        cfg = st.secrets.get("google_drive", {})
-        client_id = str(cfg.get("client_id", "")).strip()
-        client_secret = str(cfg.get("client_secret", "")).strip()
-        refresh_token = str(cfg.get("refresh_token", "")).strip()
-        if not all((client_id, client_secret, refresh_token)):
-            return None, "Credenciais OAuth do Google Drive ainda não foram configuradas."
-        from google.auth.transport.requests import Request as GoogleAuthRequest
-        from google.oauth2.credentials import Credentials
-
-        credenciais = Credentials(
-            token=None,
-            refresh_token=refresh_token,
-            token_uri="https://oauth2.googleapis.com/token",
-            client_id=client_id,
-            client_secret=client_secret,
-            scopes=["https://www.googleapis.com/auth/drive.file"],
-        )
-        credenciais.refresh(GoogleAuthRequest())
-        return credenciais.token, None
-    except Exception as erro_drive:
-        print(f"GOOGLE DRIVE PICKER ERRO: {type(erro_drive).__name__}: {str(erro_drive)[:500]}")
-        return None, f"Não foi possível iniciar a autorização do Drive ({type(erro_drive).__name__})."
-
-
 def enviar_anexo_google_drive(nome_arquivo, dados_arquivo, tipo_mime=None):
     """Envia um anexo para a pasta privada do Drive configurada nos Secrets."""
     try:
@@ -3887,12 +3860,12 @@ else:
             except Exception:
                 _drive_cfg_config = {}
             if st.button("🔐 Autorizar pasta Fotos Romaneio e Troca", key="btn_authorizar_pasta_google_drive"):
-                _token_picker_drive, _erro_token_picker_drive = obter_token_google_drive_picker()
+                _picker_client_id_drive = str(_drive_cfg_config.get("picker_client_id", "")).strip()
                 _api_key_picker_drive = str(_drive_cfg_config.get("api_key", "")).strip()
                 _project_number_picker_drive = str(_drive_cfg_config.get("project_number", "")).strip()
                 _folder_id_config_drive = str(_drive_cfg_config.get("folder_id", "")).strip()
-                if _erro_token_picker_drive:
-                    st.error(_erro_token_picker_drive)
+                if not _picker_client_id_drive:
+                    st.error("Configure o OAuth Client ID do tipo Aplicativo da Web em [google_drive].picker_client_id nos Secrets.")
                 elif not _api_key_picker_drive:
                     st.error("Configure a chave da Google Picker API em [google_drive].api_key nos Secrets do Streamlit.")
                 elif not _project_number_picker_drive:
@@ -3902,14 +3875,15 @@ else:
                 else:
                     _picker_html_drive = f"""
                     <div style="font-family:Arial,sans-serif;padding:8px;color:#222">
-                      <p>Selecione a pasta <b>Fotos Romaneio e Troca</b> nesta janela. O acesso será concedido aos itens escolhidos pelo Google Picker.</p>
+                      <p>Entre na conta dona da pasta e selecione <b>Fotos Romaneio e Troca</b>. O HortiControl pedirá acesso apenas aos itens selecionados.</p>
                       <button id="openPickerDrive" style="padding:10px 16px;background:#1a73e8;color:white;border:0;border-radius:6px;cursor:pointer">Abrir seletor do Google Drive</button>
                       <p id="pickerStatusDrive" style="margin-top:12px"></p>
                       <input id="pickerFolderIdDrive" readonly style="width:100%;padding:7px;display:none">
                     </div>
+                    <script src="https://accounts.google.com/gsi/client"></script>
                     <script src="https://apis.google.com/js/api.js"></script>
                     <script>
-                      const pickerTokenDrive = {json.dumps(_token_picker_drive)};
+                      const pickerWebClientIdDrive = {json.dumps(_picker_client_id_drive)};
                       const pickerApiKeyDrive = {json.dumps(_api_key_picker_drive)};
                       const expectedFolderIdDrive = {json.dumps(_folder_id_config_drive)};
                       const pickerProjectNumberDrive = {json.dumps(_project_number_picker_drive)};
@@ -3927,28 +3901,41 @@ else:
                           }}
                         }}
                       }}
-                      function abrirPickerDrive() {{
-                        const view = new google.picker.DocsView(google.picker.ViewId.FOLDERS);
-                        view.setIncludeFolders(true);
-                        view.setSelectFolderEnabled(true);
-                        view.setMimeTypes("application/vnd.google-apps.folder");
-                        const picker = new google.picker.PickerBuilder()
-                          .addView(view)
-                          .setOAuthToken(pickerTokenDrive)
-                          .setDeveloperKey(pickerApiKeyDrive)
-                          .setAppId(pickerProjectNumberDrive)
-                          .setOrigin(window.location.protocol + "//" + window.location.host)
-                          .setTitle("Selecione Fotos Romaneio e Troca")
-                          .setCallback(pickerCallbackDrive)
-                          .build();
-                        picker.setVisible(true);
+                      function renderPickerDrive(accessToken) {{
+                        gapi.load("picker", {{callback: function() {{
+                          const view = new google.picker.DocsView(google.picker.ViewId.FOLDERS);
+                          view.setIncludeFolders(true);
+                          view.setSelectFolderEnabled(true);
+                          view.setMimeTypes("application/vnd.google-apps.folder");
+                          const picker = new google.picker.PickerBuilder()
+                            .addView(view)
+                            .setOAuthToken(accessToken)
+                            .setDeveloperKey(pickerApiKeyDrive)
+                            .setAppId(pickerProjectNumberDrive)
+                            .setOrigin(window.location.protocol + "//" + window.location.host)
+                            .setTitle("Selecione Fotos Romaneio e Troca")
+                            .setCallback(pickerCallbackDrive)
+                            .build();
+                          picker.setVisible(true);
+                        }}}});
                       }}
                       document.getElementById("openPickerDrive").addEventListener("click", function() {{
-                        if (window.gapi && gapi.load) {{
-                          gapi.load("picker", {{callback: abrirPickerDrive}});
-                        }} else {{
-                          document.getElementById("pickerStatusDrive").textContent = "Não foi possível carregar o Google Picker. Confira a API e a chave nos Secrets.";
+                        if (!window.google || !google.accounts || !google.accounts.oauth2) {{
+                          document.getElementById("pickerStatusDrive").textContent = "Não foi possível carregar a autorização do Google. Atualize a página e tente novamente.";
+                          return;
                         }}
+                        const tokenClient = google.accounts.oauth2.initTokenClient({{
+                          client_id: pickerWebClientIdDrive,
+                          scope: "https://www.googleapis.com/auth/drive.file",
+                          callback: function(response) {{
+                            if (response.error || !response.access_token) {{
+                              document.getElementById("pickerStatusDrive").textContent = "O Google não autorizou o acesso aos arquivos selecionados.";
+                              return;
+                            }}
+                            renderPickerDrive(response.access_token);
+                          }}
+                        }});
+                        tokenClient.requestAccessToken({{prompt: "consent"}});
                       }});
                     </script>
                     """
