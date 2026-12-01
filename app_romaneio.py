@@ -1601,6 +1601,54 @@ def emitir_notificacao_desktop_web(titulo, mensagem):
     """
     components.html(js_code, height=0)
 
+def enviar_anexo_google_drive(nome_arquivo, dados_arquivo, tipo_mime=None):
+    """Envia um anexo para a pasta privada do Drive configurada nos Secrets."""
+    try:
+        cfg = st.secrets.get("google_drive", {})
+    except Exception:
+        cfg = {}
+
+    client_id = str(cfg.get("client_id", "")).strip()
+    client_secret = str(cfg.get("client_secret", "")).strip()
+    refresh_token = str(cfg.get("refresh_token", "")).strip()
+    folder_id = str(cfg.get("folder_id", "")).strip()
+    if not all((client_id, client_secret, refresh_token, folder_id)):
+        print("GOOGLE DRIVE: integração não configurada; verifique a seção [google_drive] nos Secrets.")
+        return None, "Integração com Google Drive não configurada."
+
+    try:
+        from google.auth.transport.requests import Request as GoogleAuthRequest
+        from google.oauth2.credentials import Credentials
+        from googleapiclient.discovery import build
+        from googleapiclient.http import MediaIoBaseUpload
+
+        credenciais = Credentials(
+            token=None,
+            refresh_token=refresh_token,
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id=client_id,
+            client_secret=client_secret,
+            scopes=["https://www.googleapis.com/auth/drive"],
+        )
+        credenciais.refresh(GoogleAuthRequest())
+        servico_drive = build("drive", "v3", credentials=credenciais, cache_discovery=False)
+        nome_seguro = re.sub(r"[^A-Za-z0-9._-]+", "_", str(nome_arquivo or "anexo")).strip("._")[:180] or "anexo"
+        arquivo_drive = servico_drive.files().create(
+            body={"name": nome_seguro, "parents": [folder_id]},
+            media_body=MediaIoBaseUpload(
+                io.BytesIO(dados_arquivo),
+                mimetype=tipo_mime or "application/octet-stream",
+                resumable=False,
+            ),
+            fields="id,webViewLink",
+        ).execute()
+        link_drive = arquivo_drive.get("webViewLink") or f"https://drive.google.com/open?id={arquivo_drive['id']}"
+        return link_drive, None
+    except Exception as erro_drive:
+        print(f"GOOGLE DRIVE ERRO: {type(erro_drive).__name__}: {str(erro_drive)[:500]}")
+        return None, f"Falha ao enviar anexo ao Google Drive ({type(erro_drive).__name__})."
+
+
 def enviar_notificacao_google_chat(mensagem, thread_key=None):
     """Envia uma mensagem ao espaço do Google Chat e registra o resultado nos Logs."""
     try:
@@ -4326,8 +4374,15 @@ else:
                     _conn_t.commit(); _carregar_dados_bi_cached.clear()
                     st.session_state["ultimo_pdf_troca_bytes"]=_pdf_termo_troca(_dados,st.session_state["troca_itens_digitais"],_sig_r_b64,_sig_f_b64)
                     st.session_state["ultimo_num_troca"]=_dados["numero"]
+                    _link_foto_troca_drive, _erro_foto_troca_drive = enviar_anexo_google_drive(
+                        f"Troca_{_dados['numero']}_{_foto_operacao_t.name}",
+                        _foto_operacao_t.getvalue(),
+                        getattr(_foto_operacao_t, "type", None),
+                    )
                     _itmsg="\n".join([f"• {it['descricao']} | cód. {it['codigo'] or 'N/A'} | {it['quantidade']:g} {it['unidade']}" for it in st.session_state["troca_itens_digitais"]])
                     _msg=("🔄 NOVA TROCA POR AVARIA REGISTRADA\n"+f"Controle: {_dados['numero']}\nData: {_dados['data']}\nLoja: {_dados['setor']}\nFornecedor: {_forn} (cód. {_cod_f or 'N/A'})\nResponsável: {user_info['nome']}\nStatus: Troca pendente\nItens:\n"+_itmsg)
+                    if _link_foto_troca_drive:
+                        _msg += f"\n\n📎 Foto da operação no Drive: {_link_foto_troca_drive}"
                     _thread_ref=_dados["numero"]
                     _thread_key=_thread_key_google_chat("troca", _thread_ref)
                     _chat_ok=enviar_notificacao_google_chat(_msg,thread_key=_thread_key)
@@ -4335,6 +4390,8 @@ else:
                     st.session_state["troca_itens_digitais"]=[]; st.session_state["troca_form_suffix"]+=1
                     if _chat_ok: st.success(f"Troca {_dados['numero']} registrada e notificada no Google Chat. Status: Troca pendente.")
                     else: st.warning(f"Troca {_dados['numero']} registrada, mas o aviso no Google Chat não foi confirmado. Confira os Logs/Secrets.")
+                    if _erro_foto_troca_drive:
+                        st.warning("Troca registrada, mas a foto não foi enviada ao Drive. Confira os Logs e a configuração do Google Drive.")
                     st.rerun()
                 except Exception as _e_t:
                     try: _conn_t.rollback()
@@ -4782,6 +4839,19 @@ else:
 
                         disparar_notificacao_sistema(romaneio_dict_atual, st.session_state["itens_romaneio"])
 
+                        links_anexos_drive_rom = []
+                        erros_anexos_drive_rom = []
+                        for indice_anexo_rom, arquivo_anexo_rom in enumerate(fotos_upload or [], start=1):
+                            dados_anexo_rom = arquivo_anexo_rom.getvalue()
+                            nome_anexo_rom = f"Romaneio_{num_rom_final}_{indice_anexo_rom}_{arquivo_anexo_rom.name}"
+                            link_anexo_rom, erro_anexo_rom = enviar_anexo_google_drive(
+                                nome_anexo_rom, dados_anexo_rom, getattr(arquivo_anexo_rom, "type", None)
+                            )
+                            if link_anexo_rom:
+                                links_anexos_drive_rom.append(f"Anexo {indice_anexo_rom}: {link_anexo_rom}")
+                            elif erro_anexo_rom:
+                                erros_anexos_drive_rom.append(erro_anexo_rom)
+
                         itens_romaneio_chat = st.session_state["itens_romaneio"]
                         primeiro_item_chat = itens_romaneio_chat[0].get("produto", "Diversos") if itens_romaneio_chat else "Diversos"
                         mensagem_romaneio_chat = (
@@ -4795,6 +4865,8 @@ else:
                             f"Itens: {len(itens_romaneio_chat)}\n"
                             f"Primeiro item: {primeiro_item_chat}"
                         )
+                        if links_anexos_drive_rom:
+                            mensagem_romaneio_chat += "\n\n📎 Anexos da operação no Drive:\n" + "\n".join(links_anexos_drive_rom)
                         chat_romaneio_enviado = enviar_notificacao_google_chat(mensagem_romaneio_chat, thread_key=_thread_key_google_chat("romaneio", num_rom_final))
 
                         pdf_buffer_novo = gerar_pdf_romaneio(romaneio_dict_atual, itens_salvos_pdf)
@@ -4805,6 +4877,8 @@ else:
                         st.session_state["item_key_suffix"] = 0
                         status_chat_rom = " Google Chat notificado." if chat_romaneio_enviado else " (Google Chat não notificado; confira os Secrets)."
                         st.success(f"Romaneio {num_rom_final} gerado e salvo com sucesso!" + status_chat_rom)
+                        if erros_anexos_drive_rom:
+                            st.warning("Romaneio salvo, mas um ou mais anexos não foram enviados ao Drive. Confira os Logs e a configuração do Google Drive.")
                         st.rerun()
                     except Exception as e:
                         conn.rollback()
