@@ -3889,11 +3889,14 @@ else:
             if st.button("🔐 Autorizar pasta Fotos Romaneio e Troca", key="btn_authorizar_pasta_google_drive"):
                 _token_picker_drive, _erro_token_picker_drive = obter_token_google_drive_picker()
                 _api_key_picker_drive = str(_drive_cfg_config.get("api_key", "")).strip()
+                _project_number_picker_drive = str(_drive_cfg_config.get("project_number", "")).strip()
                 _folder_id_config_drive = str(_drive_cfg_config.get("folder_id", "")).strip()
                 if _erro_token_picker_drive:
                     st.error(_erro_token_picker_drive)
                 elif not _api_key_picker_drive:
                     st.error("Configure a chave da Google Picker API em [google_drive].api_key nos Secrets do Streamlit.")
+                elif not _project_number_picker_drive:
+                    st.error("Configure o número do projeto em [google_drive].project_number nos Secrets do Streamlit.")
                 elif not _folder_id_config_drive:
                     st.error("Configure o ID da pasta em [google_drive].folder_id nos Secrets do Streamlit.")
                 else:
@@ -3909,6 +3912,7 @@ else:
                       const pickerTokenDrive = {json.dumps(_token_picker_drive)};
                       const pickerApiKeyDrive = {json.dumps(_api_key_picker_drive)};
                       const expectedFolderIdDrive = {json.dumps(_folder_id_config_drive)};
+                      const pickerProjectNumberDrive = {json.dumps(_project_number_picker_drive)};
                       function pickerCallbackDrive(data) {{
                         if (data.action === google.picker.Action.PICKED && data.docs && data.docs.length) {{
                           const folder = data.docs[0];
@@ -3932,6 +3936,8 @@ else:
                           .addView(view)
                           .setOAuthToken(pickerTokenDrive)
                           .setDeveloperKey(pickerApiKeyDrive)
+                          .setAppId(pickerProjectNumberDrive)
+                          .setOrigin(window.location.protocol + "//" + window.location.host)
                           .setTitle("Selecione Fotos Romaneio e Troca")
                           .setCallback(pickerCallbackDrive)
                           .build();
