@@ -5356,7 +5356,7 @@ else:
                                     f"Tipo: {tipo_bonf_sel}\n"
                                     f"Loja: {loja_bonf}\n"
                                     f"Produto: {prod_bonf}\n"
-                                    f"Valor: R$ {valor_bonf_val:,.2f}\n"
+                                    f"Valor: R$ {fmt_ptbr(valor_bonf_val, 2)}\n"
                                     f"Status: {status_bonf}\n"
                                     f"Data de entrada: {dt_entrada_str}"
                                 )
