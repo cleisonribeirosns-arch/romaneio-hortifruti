@@ -5716,15 +5716,14 @@ else:
                     lojas_baixa_sel = st.selectbox("LOJAS", options=lista_lojas_reg, index=idx_l_ativa, key=f"bx_loja_{bx_suf}")
                     
                     opcoes_transf_ref = [item["nf_entrada"] for item in notas_transf_ativa] if notas_transf_ativa else []
-                    opcoes_transf_ref_com_manual = ["-- Digitar Manualmente / Outra --"] + opcoes_transf_ref
-                    
-                    escolha_ref_transf = st.selectbox("Ref. Bon. transferen (Selecionar)", options=opcoes_transf_ref_com_manual, key=f"bx_ref_transf_sel_{bx_suf}")
-                    
-                    if escolha_ref_transf == "-- Digitar Manualmente / Outra --":
-                        ref_bon_transf = st.text_input("Digite o N° da Nota de Transferência Manualmente", value="", key=f"bx_ref_transf_manual_{bx_suf}")
+                    opcoes_transf_ref_com_manual = ["-- Não se aplica (Loja 02) / Digitar Manualmente --"] + opcoes_transf_ref
+
+                    escolha_ref_transf = st.selectbox("Ref. Bon. transferen (Opcional para Loja 02)", options=opcoes_transf_ref_com_manual, key=f"bx_ref_transf_sel_{bx_suf}")
+
+                    if escolha_ref_transf == "-- Não se aplica (Loja 02) / Digitar Manualmente --":
+                        ref_bon_transf = st.text_input("Digite o N° da Nota de Transferência (Opcional na Loja 02)", value="", key=f"bx_ref_transf_manual_{bx_suf}")
                     else:
                         ref_bon_transf = escolha_ref_transf
-                with col_m2:
                     opcoes_nf_entrada = [item["nf_entrada"] for item in notas_com_saldo_ativa if not any(t["nf_entrada"] == item["nf_entrada"] for t in notas_transf_ativa)] if notas_com_saldo_ativa else ["Nenhuma Nota Disponível"]
                     nf_b_entrada_sel = st.selectbox("NF de B. ENTRADA", options=opcoes_nf_entrada, key=f"bx_nf_ent_{bx_suf}")
                     prod_hort_sel = st.selectbox("Produto Hortifrúti", options=[""] + lista_opcoes_prod_v, index=0, key=f"bx_prod_{bx_suf}")
@@ -5744,9 +5743,19 @@ else:
                 btn_enviar_baixa = st.form_submit_button("✅ Registrar Baixa", type="primary")
 
                 if btn_enviar_baixa:
-                    if not lojas_baixa_sel or not ref_bon_transf or ref_bon_transf == "-- Digitar Manualmente / Outra --" or nf_b_entrada_sel == "Nenhuma Nota Disponível" or not prod_hort_sel:
-                        st.error("Preencha todos os campos obrigatórios (incluindo o número da nota de transferência).")
+                    if btn_enviar_baixa:
+                    is_loja_02 = str(lojas_baixa_sel).strip().upper() == "LOJA 02 NOVA CIDADE"
+                    ref_transf_limpa = str(ref_bon_transf or "").strip()
+                    if ref_transf_limpa == "-- Não se aplica (Loja 02) / Digitar Manualmente --":
+                        ref_transf_limpa = ""
+
+                    if not lojas_baixa_sel or (not is_loja_02 and not ref_transf_limpa) or nf_b_entrada_sel == "Nenhuma Nota Disponível" or not prod_hort_sel:
+                        if is_loja_02:
+                            st.error("Preencha todos os campos obrigatórios (Loja, NF de Entrada e Produto Hortifrúti).")
+                        else:
+                            st.error("Preencha todos os campos obrigatórios (incluindo o número da nota de transferência).")
                     else:
+                        ref_transf_gravar = ref_transf_limpa if ref_transf_limpa else "N/A (LOJA 02)"
                         with spinner_supernova("Registrando baixa de avaria e blindando anexo..."):
                             qtd_val_f = parse_float_ptbr(qtd_kg_cx_str)
                             val_avaria_f = parse_float_ptbr(valor_total_avaria_str)
@@ -5762,7 +5771,8 @@ else:
                                 b64_nf_baixa = ""
                                 if nf_baixa_file:
                                     if not os.path.exists("uploads"): os.makedirs("uploads")
-                                    path_nf_baixa = os.path.join("uploads", f"NF_BAIXA_{ref_bon_transf}_{nf_baixa_file.name}")
+                                    _prefixo_arq = ref_transf_limpa if ref_transf_limpa else "LOJA02"
+                                    path_nf_baixa = os.path.join("uploads", f"NF_BAIXA_{_prefixo_arq}_{nf_baixa_file.name}")
                                     bytes_baixa = nf_baixa_file.getbuffer()
                                     with open(path_nf_baixa, "wb") as f_out: f_out.write(bytes_baixa)
                                     b64_nf_baixa = base64.b64encode(bytes_baixa).decode("utf-8")
@@ -5789,12 +5799,12 @@ else:
                                         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                                         """,
                                         (
-                                            lojas_baixa_sel, data_hora_baixa_str, str(ref_bon_transf).strip(),
+                                            lojas_baixa_sel, data_hora_baixa_str, ref_transf_gravar,
                                             path_nf_baixa, nf_b_entrada_sel, prod_hort_sel, float(qtd_val_f), float(val_avaria_f),
                                             float(novo_saldo_restante_nota), float(saldo_disponivel_da_nota_referenciada), b64_nf_baixa
                                         )
                                     )
-                                    
+
                                     if novo_saldo_restante_nota <= 0:
                                         st_auto_l2 = "Totalmente Utilizada"
                                     else:
@@ -5805,30 +5815,41 @@ else:
                                         (st_auto_l2, str(nf_b_entrada_sel).strip())
                                     )
 
-                                    cursor_ins.execute(
-                                        "UPDATE bonificacoes SET status = 'Totalmente Utilizada' WHERE TRIM(numero_nota) = TRIM(%s) AND LOWER(tipo_bonificacao) LIKE '%%transferência%%'" if db_tins == "postgres" else "UPDATE bonificacoes SET status = 'Totalmente Utilizada' WHERE TRIM(numero_nota) = TRIM(?) AND LOWER(tipo_bonificacao) LIKE '%transferência%'",
-                                        (str(ref_bon_transf).strip(),)
-                                    )
-                                    _transferencia_bonificacao_atualizada = cursor_ins.rowcount > 0
+                                    _transferencia_bonificacao_atualizada = False
+                                    if ref_transf_limpa:
+                                        cursor_ins.execute(
+                                            "UPDATE bonificacoes SET status = 'Totalmente Utilizada' WHERE TRIM(numero_nota) = TRIM(%s) AND LOWER(tipo_bonificacao) LIKE '%%transferência%%'" if db_tins == "postgres" else "UPDATE bonificacoes SET status = 'Totalmente Utilizada' WHERE TRIM(numero_nota) = TRIM(?) AND LOWER(tipo_bonificacao) LIKE '%transferência%'",
+                                            (ref_transf_limpa,)
+                                        )
+                                        _transferencia_bonificacao_atualizada = cursor_ins.rowcount > 0
 
                                     conn_ins.commit()
                                     st.cache_data.clear()
+
+                                    if is_loja_02 and not ref_transf_limpa:
+                                        _linha_transf_chat = "Nota de transferência de bonificação: Não se aplica (entrada direta na Loja 02)\n"
+                                    else:
+                                        _linha_transf_chat = (
+                                            f"Nota de transferência de bonificação utilizada: {ref_transf_gravar}\n"
+                                            f"Status da nota de transferência: {'Totalmente Utilizada' if _transferencia_bonificacao_atualizada else 'Sem transferência cadastrada com essa referência'}\n"
+                                        )
+
                                     mensagem_baixa_chat = (
                                         "📉 *NOVA BAIXA DE AVARIA REGISTRADA*\n"
                                         f"Loja: {lojas_baixa_sel}\n"
                                         f"Data: {data_hora_baixa_str}\n"
-                                        f"Nota de transferência de bonificação utilizada: {str(ref_bon_transf).strip()}\n"
-                                        f"Status da nota de transferência: {'Totalmente Utilizada' if _transferencia_bonificacao_atualizada else 'Sem transferência cadastrada com essa referência'}\n"
+                                        f"{_linha_transf_chat}"
                                         f"Nota de entrada de bonificação utilizada: {nf_b_entrada_sel}\n"
                                         f"Produto: {prod_hort_sel}\n"
-                                        f"Quantidade: {qtd_val_f:,.3f} kg/cx\n"
-                                        f"Valor utilizado do saldo: R$ {val_avaria_f:,.2f}\n"
-                                        f"Saldo disponível após o uso: R$ {novo_saldo_restante_nota:,.2f}\n"
+                                        f"Quantidade: {fmt_ptbr(qtd_val_f, 3)} kg/cx\n"
+                                        f"Valor utilizado do saldo: R$ {fmt_ptbr(val_avaria_f, 2)}\n"
+                                        f"Saldo disponível após o uso: R$ {fmt_ptbr(novo_saldo_restante_nota, 2)}\n"
                                         f"Status da nota de entrada: {st_auto_l2}"
                                     )
-                                    _baixa_chat_ok = enviar_notificacao_google_chat(mensagem_baixa_chat, thread_key=_thread_key_google_chat("bonificacao", nf_b_entrada_sel))
-                                    st.session_state["baixa_form_suffix"] += 1
-                                    _status_baixa_chat = " Aviso enviado ao Google Chat." if _baixa_chat_ok else " Atenção: aviso não enviado ao Google Chat; consulte os Logs."
+                                    _baixa_chat_ok = enviar_notificacao_google_chat(
+                                        mensagem_baixa_chat,
+                                        thread_key=_thread_key_google_chat("bonificacao", str(nf_b_entrada_sel).strip())
+                                    )
                                     st.success("Baixa registrada com sucesso e saldo atualizado!" + _status_baixa_chat)
                                     st.rerun()
                                 except Exception as e:
@@ -5978,23 +5999,23 @@ else:
                                             path_nf_bx_ed = os.path.join("uploads", f"NF_BAIXA_EDIT_{novo_ref_bx}_{novo_anexo_bx_up.name}")
                                             bytes_bx_up = novo_anexo_bx_up.getbuffer()
                                             with open(path_nf_bx_ed, "wb") as f_out: f_out.write(bytes_bx_up)
-                                            b64_nf_bx_ed = base64.b64encode(bytes_bx_up).decode("utf-8")
-
-                                        todas_as_notas_com_saldo = notas_com_saldo_ativa + notas_transf_ativa
-                                        nota_edit_dict = next((item for item in todas_as_notas_com_saldo if item["nf_entrada"] == nova_nf_b_entrada), None)
-                                        saldo_disp_edit = float(nota_edit_dict["saldo_restante"]) if nota_edit_dict else float(reg_bx_atual["saldo_total_disponivel"])
-                                        novo_saldo_restante_ed = float(saldo_disp_edit - v_f_ed)
-
-                                        cur_upbx = conn_up_bx.cursor()
-                                        reg_id_bx = int(id_bx_atual) if db_t_upbx == "postgres" else id_bx_atual
-                                        if novo_anexo_bx_up:
-                                            cur_upbx.execute(
-                                                "UPDATE baixas_avarias SET loja_baixa = %s, ref_bon_transferen = %s, nf_b_entrada = %s, produto_hortifruti = %s, quantidade_kg_cx = %s, valor_total_avaria = %s, saldo_restante_nota = %s, saldo_total_disponivel = %s, nf_baixa = %s, nf_baixa_b64 = %s WHERE id = %s" if db_t_upbx == "postgres" else "UPDATE baixas_avarias SET loja_baixa = ?, ref_bon_transferen = ?, nf_b_entrada = ?, produto_hortifruti = ?, quantidade_kg_cx = ?, valor_total_avaria = ?, saldo_restante_nota = ?, saldo_total_disponivel = ?, nf_baixa = ?, nf_baixa_b64 = ? WHERE id = ?",
-                                                (str(nova_loja_bx), str(novo_ref_bx).strip(), str(nova_nf_b_entrada), str(novo_prod_bx), float(q_f_ed), float(v_f_ed), float(novo_saldo_restante_ed), float(saldo_disp_edit), str(path_nf_bx_ed), b64_nf_bx_ed, reg_id_bx)
-                                            )
-                                        else:
-                                            cur_upbx.execute(
-                                                "UPDATE baixas_avarias SET loja_baixa = %s, ref_bon_transferen = %s, nf_b_entrada = %s, produto_hortifruti = %s, quantidade_kg_cx = %s, valor_total_avaria = %s, saldo_restante_nota = %s, saldo_total_disponivel = %s WHERE id = %s" if db_t_upbx == "postgres" else "UPDATE baixas_avarias SET loja_baixa = ?, ref_bon_transferen = ?, nf_b_entrada = ?, produto_hortifruti = ?, quantidade_kg_cx = ?, valor_total_avaria = ?, saldo_restante_nota = ?, saldo_total_disponivel = ? WHERE id = ?",
+                                            _msg_baixa_atualizada = (
+                                            "✏️ *ATUALIZAÇÃO DE BAIXA DE AVARIA*\n"
+                                            f"Nota de transferência de bonificação utilizada: {novo_ref_bx}\n"
+                                            f"Nota de entrada de bonificação anterior: {reg_bx_atual['nf_b_entrada']}\n"
+                                            f"Nota de entrada de bonificação atual: {nova_nf_b_entrada}\n"
+                                            f"Loja: {nova_loja_bx}\nProduto: {novo_prod_bx}\n"
+                                            f"Quantidade: {fmt_ptbr(q_f_ed, 3)} kg/cx\n"
+                                            f"Valor utilizado do saldo: R$ {fmt_ptbr(v_f_ed, 2)}\n"
+                                            f"Saldo disponível após o uso: R$ {fmt_ptbr(novo_saldo_restante_ed, 2)}\n"
+                                            f"Status da nota de entrada: {'Totalmente Utilizada' if novo_saldo_restante_ed <= 0 else 'Parcialmente Utilizada'}\n"
+                                            f"Data da atualização: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y %H:%M:%S')}\n"
+                                            f"Atualizado por: {user_info['nome']}"
+                                        )
+                                        _chat_baixa_atualizada_ok = enviar_notificacao_google_chat(
+                                            _msg_baixa_atualizada,
+                                            thread_key=_thread_key_google_chat("bonificacao", str(nova_nf_b_entrada).strip()),
+                                        )
                                                 (str(nova_loja_bx), str(novo_ref_bx).strip(), str(nova_nf_b_entrada), str(novo_prod_bx), float(q_f_ed), float(v_f_ed), float(novo_saldo_restante_ed), float(saldo_disp_edit), reg_id_bx)
                                             )
                                         conn_up_bx.commit()
