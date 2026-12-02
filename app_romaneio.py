@@ -5743,7 +5743,6 @@ else:
                 btn_enviar_baixa = st.form_submit_button("✅ Registrar Baixa", type="primary")
 
                 if btn_enviar_baixa:
-                    if btn_enviar_baixa:
                     is_loja_02 = str(lojas_baixa_sel).strip().upper() == "LOJA 02 NOVA CIDADE"
                     ref_transf_limpa = str(ref_bon_transf or "").strip()
                     if ref_transf_limpa == "-- Não se aplica (Loja 02) / Digitar Manualmente --":
@@ -5991,19 +5990,73 @@ else:
                                     try:
                                         q_f_ed = parse_float_ptbr(novo_qtd_bx_str) if novo_qtd_bx_str else float(reg_bx_atual["quantidade_kg_cx"])
                                         v_f_ed = parse_float_ptbr(novo_val_bx_str) if novo_val_bx_str else float(reg_bx_atual["valor_total_avaria"])
-                                        
+
                                         path_nf_bx_ed = reg_bx_atual.get("nf_baixa", "")
                                         b64_nf_bx_ed = reg_bx_atual.get("nf_baixa_b64", "")
                                         if novo_anexo_bx_up:
-                                            if not os.path.exists("uploads"): os.makedirs("uploads")
+                                            if not os.path.exists("uploads"):
+                                                os.makedirs("uploads")
                                             path_nf_bx_ed = os.path.join("uploads", f"NF_BAIXA_EDIT_{novo_ref_bx}_{novo_anexo_bx_up.name}")
                                             bytes_bx_up = novo_anexo_bx_up.getbuffer()
-                                            with open(path_nf_bx_ed, "wb") as f_out: f_out.write(bytes_bx_up)
-                                            _msg_baixa_atualizada = (
+                                            with open(path_nf_bx_ed, "wb") as f_out:
+                                                f_out.write(bytes_bx_up)
+                                            b64_nf_bx_ed = base64.b64encode(bytes_bx_up).decode("utf-8")
+
+                                        nf_ent_ed_limpa = str(nova_nf_b_entrada).strip()
+                                        val_orig_ed = float(dict_valor_orig_por_nf.get(nf_ent_ed_limpa, 0.0))
+                                        ja_baixado_ed = float(total_baixado_por_nota.get(nf_ent_ed_limpa, 0.0))
+                                        if nf_ent_ed_limpa == str(reg_bx_atual["nf_b_entrada"]).strip():
+                                            ja_baixado_ed = max(0.0, ja_baixado_ed - float(reg_bx_atual["valor_total_avaria"]))
+
+                                        novo_saldo_restante_ed = max(0.0, val_orig_ed - (ja_baixado_ed + v_f_ed))
+                                        saldo_disp_edit = max(0.0, float(saldo_geral_somado_ativa) + float(reg_bx_atual["valor_total_avaria"]) - v_f_ed)
+
+                                        reg_id_bx = int(id_bx_atual) if db_t_upbx == "postgres" else id_bx_atual
+                                        cur_up_bx = conn_up_bx.cursor()
+                                        if db_t_upbx == "postgres":
+                                            cur_up_bx.execute(
+                                                """
+                                                UPDATE baixas_avarias
+                                                SET loja_baixa = %s,
+                                                    ref_bon_transferen = %s,
+                                                    nf_baixa = %s,
+                                                    nf_baixa_b64 = %s,
+                                                    nf_b_entrada = %s,
+                                                    produto_hortifruti = %s,
+                                                    quantidade_kg_cx = %s,
+                                                    valor_total_avaria = %s,
+                                                    saldo_restante_nota = %s,
+                                                    saldo_total_disponivel = %s
+                                                WHERE id = %s
+                                                """,
+                                                (str(nova_loja_bx), str(novo_ref_bx).strip(), str(path_nf_bx_ed), str(b64_nf_bx_ed), nf_ent_ed_limpa, str(novo_prod_bx), float(q_f_ed), float(v_f_ed), float(novo_saldo_restante_ed), float(saldo_disp_edit), reg_id_bx)
+                                            )
+                                        else:
+                                            cur_up_bx.execute(
+                                                """
+                                                UPDATE baixas_avarias
+                                                SET loja_baixa = ?,
+                                                    ref_bon_transferen = ?,
+                                                    nf_baixa = ?,
+                                                    nf_baixa_b64 = ?,
+                                                    nf_b_entrada = ?,
+                                                    produto_hortifruti = ?,
+                                                    quantidade_kg_cx = ?,
+                                                    valor_total_avaria = ?,
+                                                    saldo_restante_nota = ?,
+                                                    saldo_total_disponivel = ?
+                                                WHERE id = ?
+                                                """,
+                                                (str(nova_loja_bx), str(novo_ref_bx).strip(), str(path_nf_bx_ed), str(b64_nf_bx_ed), nf_ent_ed_limpa, str(novo_prod_bx), float(q_f_ed), float(v_f_ed), float(novo_saldo_restante_ed), float(saldo_disp_edit), reg_id_bx)
+                                            )
+
+                                        conn_up_bx.commit()
+                                        st.cache_data.clear()
+                                        _msg_baixa_atualizada = (
                                             "✏️ *ATUALIZAÇÃO DE BAIXA DE AVARIA*\n"
                                             f"Nota de transferência de bonificação utilizada: {novo_ref_bx}\n"
                                             f"Nota de entrada de bonificação anterior: {reg_bx_atual['nf_b_entrada']}\n"
-                                            f"Nota de entrada de bonificação atual: {nova_nf_b_entrada}\n"
+                                            f"Nota de entrada de bonificação atual: {nf_ent_ed_limpa}\n"
                                             f"Loja: {nova_loja_bx}\nProduto: {novo_prod_bx}\n"
                                             f"Quantidade: {fmt_ptbr(q_f_ed, 3)} kg/cx\n"
                                             f"Valor utilizado do saldo: R$ {fmt_ptbr(v_f_ed, 2)}\n"
@@ -6014,28 +6067,7 @@ else:
                                         )
                                         _chat_baixa_atualizada_ok = enviar_notificacao_google_chat(
                                             _msg_baixa_atualizada,
-                                            thread_key=_thread_key_google_chat("bonificacao", str(nova_nf_b_entrada).strip()),
-                                        )
-                                                (str(nova_loja_bx), str(novo_ref_bx).strip(), str(nova_nf_b_entrada), str(novo_prod_bx), float(q_f_ed), float(v_f_ed), float(novo_saldo_restante_ed), float(saldo_disp_edit), reg_id_bx)
-                                            )
-                                        conn_up_bx.commit()
-                                        st.cache_data.clear()
-                                        _msg_baixa_atualizada = (
-                                            "✏️ *ATUALIZAÇÃO DE BAIXA DE AVARIA*\n"
-                                            f"Nota de transferência de bonificação utilizada: {novo_ref_bx}\n"
-                                            f"Nota de entrada de bonificação anterior: {reg_bx_atual['nf_b_entrada']}\n"
-                                            f"Nota de entrada de bonificação atual: {nova_nf_b_entrada}\n"
-                                            f"Loja: {nova_loja_bx}\nProduto: {novo_prod_bx}\n"
-                                            f"Quantidade: {q_f_ed:,.3f} kg/cx\n"
-                                            f"Valor utilizado do saldo: R$ {v_f_ed:,.2f}\n"
-                                            f"Saldo disponível após o uso: R$ {novo_saldo_restante_ed:,.2f}\n"
-                                            f"Status da nota de entrada: {'Totalmente Utilizada' if novo_saldo_restante_ed <= 0 else 'Parcialmente Utilizada'}\n"
-                                            f"Data da atualização: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y %H:%M:%S')}\n"
-                                            f"Atualizado por: {user_info['nome']}"
-                                        )
-                                        _chat_baixa_atualizada_ok = enviar_notificacao_google_chat(
-                                            _msg_baixa_atualizada,
-                                            thread_key=_thread_key_google_chat("bonificacao", reg_bx_atual["nf_b_entrada"]),
+                                            thread_key=_thread_key_google_chat("bonificacao", nf_ent_ed_limpa),
                                         )
                                         if _chat_baixa_atualizada_ok:
                                             st.success("Baixa atualizada e aviso enviado ao Google Chat.")
