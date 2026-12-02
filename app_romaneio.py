@@ -3930,6 +3930,8 @@ else:
                           document.getElementById("openPickerDrive").addEventListener("click", function() {{
                             gapi.load("picker", {{callback: function() {{
                               const view = new google.picker.DocsView(google.picker.ViewId.FOLDERS);
+                              // Com o escopo drive.file, use lista em vez de miniaturas.
+                              view.setMode(google.picker.DocsViewMode.LIST);
                               view.setIncludeFolders(true);
                               view.setSelectFolderEnabled(true);
                               view.setMimeTypes("application/vnd.google-apps.folder");
