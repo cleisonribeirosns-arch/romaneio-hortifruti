@@ -1761,6 +1761,53 @@ def enviar_notificacao_google_chat(mensagem, thread_key=None):
         print(f"GOOGLE CHAT ERRO INESPERADO: {type(erro).__name__}: {erro}")
         return False
 
+def criar_espaco_google_chat_api(nome_espaco, request_id):
+    """Cria um espaço nomeado usando credenciais OAuth do usuário em [google_chat_api]."""
+    try:
+        cfg = st.secrets.get("google_chat_api", {})
+    except Exception:
+        cfg = {}
+    client_id = str(cfg.get("client_id", "")).strip()
+    client_secret = str(cfg.get("client_secret", "")).strip()
+    refresh_token = str(cfg.get("refresh_token", "")).strip()
+    if not all((client_id, client_secret, refresh_token)):
+        return None, "Configure client_id, client_secret e refresh_token em [google_chat_api] nos Secrets do Streamlit."
+    try:
+        from google.auth.transport.requests import Request as GoogleAuthRequest
+        from google.oauth2.credentials import Credentials
+        credenciais = Credentials(
+            token=None,
+            refresh_token=refresh_token,
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id=client_id,
+            client_secret=client_secret,
+            scopes=[
+                "https://www.googleapis.com/auth/chat.spaces.create",
+                "https://www.googleapis.com/auth/chat.messages.create",
+            ],
+        )
+        credenciais.refresh(GoogleAuthRequest())
+        endpoint = "https://chat.googleapis.com/v1/spaces?requestId=" + quote(str(request_id), safe="")
+        payload = json.dumps({"displayName": str(nome_espaco).strip(), "spaceType": "SPACE"}, ensure_ascii=False).encode("utf-8")
+        requisicao = Request(
+            endpoint,
+            data=payload,
+            headers={
+                "Authorization": f"Bearer {credenciais.token}",
+                "Content-Type": "application/json; charset=UTF-8",
+            },
+            method="POST",
+        )
+        with urlopen(requisicao, timeout=30) as resposta:
+            espaco = json.loads(resposta.read().decode("utf-8"))
+        if not espaco.get("name"):
+            return None, "A API não retornou o identificador do espaço criado."
+        return espaco, None
+    except Exception as erro:
+        print(f"GOOGLE CHAT API: falha ao criar espaço: {type(erro).__name__}: {erro}")
+        return None, f"{type(erro).__name__}: {erro}"
+
+
 def _thread_key_google_chat(tipo, referencia):
     tipo_key = re.sub(r"[^A-Za-z0-9_-]", "-", str(tipo or "evento")).strip("-").lower()[:24] or "evento"
     ref_key = re.sub(r"[^A-Za-z0-9_-]", "-", str(referencia or "sem-referencia")).strip("-")[:80] or "sem-referencia"
@@ -3973,6 +4020,45 @@ else:
                         </script>
                         """
                         components.html(_picker_html_drive, height=520, scrolling=False)
+
+            st.markdown("---")
+            st.markdown("### 🏢 Criar espaço oficial pela Google Chat API")
+            st.caption("O espaço de teste continua separado. A conta Google autorizada pelo OAuth será adicionada automaticamente como membro; outras pessoas podem ser adicionadas depois no Google Chat.")
+            _nome_espaco_oficial = st.text_input(
+                "Nome do novo espaço",
+                value="HortiControl | Notificações Oficiais",
+                key="cfg_nome_espaco_chat_oficial",
+            )
+            try:
+                _cfg_chat_api = st.secrets.get("google_chat_api", {})
+            except Exception:
+                _cfg_chat_api = {}
+            _chat_api_configurado = all(str(_cfg_chat_api.get(k, "")).strip() for k in ("client_id", "client_secret", "refresh_token"))
+            if not _chat_api_configurado:
+                st.info("Para habilitar a criação, configure client_id, client_secret e refresh_token em [google_chat_api] nos Secrets do Streamlit. O refresh_token precisa ter sido autorizado com os escopos chat.spaces.create e chat.messages.create.")
+            if "_google_chat_space_create_request_id" not in st.session_state:
+                st.session_state["_google_chat_space_create_request_id"] = str(uuid.uuid4())
+            if st.button("➕ Criar espaço oficial", type="primary", key="btn_criar_espaco_chat_oficial", disabled=not _chat_api_configurado):
+                if not _nome_espaco_oficial.strip():
+                    st.error("Informe um nome para o espaço.")
+                else:
+                    with spinner_supernova("Criando espaço no Google Chat..."):
+                        _espaco_chat_criado, _erro_criacao_chat = criar_espaco_google_chat_api(
+                            _nome_espaco_oficial.strip(),
+                            st.session_state["_google_chat_space_create_request_id"],
+                        )
+                    if _espaco_chat_criado:
+                        st.session_state["_google_chat_space_oficial_criado"] = _espaco_chat_criado
+                        st.success("Espaço oficial criado. A conta OAuth usada na chamada foi adicionada como membro.")
+                        st.write(f"Nome: {_espaco_chat_criado.get('displayName', _nome_espaco_oficial.strip())}")
+                        st.code(_espaco_chat_criado["name"], language="text")
+                        st.caption("Guarde o identificador do espaço. As notificações continuam apontando para o espaço de teste até você solicitar a migração.")
+                    else:
+                        st.error(f"Não foi possível criar o espaço: {_erro_criacao_chat}")
+
+            _espaco_chat_salvo = st.session_state.get("_google_chat_space_oficial_criado")
+            if _espaco_chat_salvo:
+                st.caption(f"Espaço criado nesta sessão: {_espaco_chat_salvo.get('displayName', '')} — {_espaco_chat_salvo.get('name', '')}")
 
             st.markdown("---")
             st.markdown("### 🧪 Simulação do fluxo operacional")
