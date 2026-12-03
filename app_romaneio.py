@@ -3975,119 +3975,98 @@ else:
                         components.html(_picker_html_drive, height=520, scrolling=False)
 
             st.markdown("---")
-            st.markdown("### 📣 Teste de envio para o Google Chat")
-            if st.button("Enviar mensagem de teste ao Google Chat", key="btn_testar_google_chat"):
-                _teste_chat_ok = enviar_notificacao_google_chat(
-                    f"✅ Teste do HortiControl Supernova realizado em {datetime.now().strftime('%d/%m/%Y %H:%M:%S')}."
-                )
-                if _teste_chat_ok:
-                    st.success("O Google Chat aceitou a mensagem. Confira o espaço configurado.")
-                else:
-                    st.error("O envio falhou. Abra os Logs do Streamlit Cloud e procure por GOOGLE CHAT para ver o motivo.")
+            st.markdown("### 🧪 Simulação do fluxo operacional")
+            st.caption("Execute cada etapa separadamente para conferir em qual conversa do Google Chat a notificação aparece. Todas as mensagens terão identificação de TESTE e nenhum procedimento será gravado no banco de dados.")
 
-            st.caption("Cada botão envia mensagens marcadas como TESTE, em sequência na mesma conversa do Google Chat. Nenhum registro é gravado no banco.")
-            _cols_test_chat = st.columns(3)
-            _stamp_test_chat = datetime.now(ZoneInfo("America/Manaus")).strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6].upper()
-            with _cols_test_chat[0]:
-                if st.button("🧪 Testar Romaneio (novo + atualização)", key="btn_testar_fluxo_romaneio_chat", use_container_width=True):
-                    _num_rom_test = f"ROM-TESTE-{_stamp_test_chat}"
-                    _msgs_rom_test = [
-                        ("📋 *NOVO ROMANEIO CADASTRADO*\n"
-                         f"Número: {_num_rom_test}\nOperação: Compra\nLoja: {loja_atual_usuario}\n"
-                         f"Fornecedor: FORNECEDOR DE TESTE\nConferente: {user_info['nome']}\n"
-                         f"Data de recebimento: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y')}\n"
-                         "Itens: 1\nPrimeiro item: PRODUTO DE TESTE"),
-                        ("📋 *ATUALIZAÇÃO DO ROMANEIO*\n"
-                         f"Romaneio: {_num_rom_test}\nFornecedor: FORNECEDOR DE TESTE\n"
-                         "Status anterior: Pendente\nNovo status: Nota Emitida\n"
-                         f"Data da atualização: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y %H:%M:%S')}\n"
-                         f"Atualizado por: {user_info['nome']}")
-                    ]
-                    _ok_test, _enviadas_test, _total_test, _ = _enviar_fluxo_teste_chat("romaneio", _num_rom_test, _msgs_rom_test)
-                    if _ok_test:
-                        st.success(f"Fluxo de romaneio enviado: {_enviadas_test}/{_total_test} mensagens na mesma conversa.")
-                    else:
-                        st.error(f"Falha na mensagem {_enviadas_test}/{_total_test} do teste. Consulte os Logs do Streamlit.")
-            with _cols_test_chat[1]:
-                if st.button("🧪 Testar Troca (nova + atualização)", key="btn_testar_fluxo_troca_chat", use_container_width=True):
-                    _num_troca_test = f"TROCA-TESTE-{_stamp_test_chat}"
-                    _msgs_troca_test = [
-                        ("🔄 *NOVA TROCA POR AVARIA REGISTRADA*\n"
-                         f"Controle: {_num_troca_test}\nData: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y')}\n"
-                         f"Loja: {loja_atual_usuario}\nFornecedor: FORNECEDOR DE TESTE (cód. TESTE)\n"
-                         f"Responsável: {user_info['nome']}\nStatus: Troca pendente\nItens:\n"
-                         "• PRODUTO DE TESTE | cód. TESTE | 1 UN"),
-                        ("🔁 *ATUALIZAÇÃO DA TRATATIVA DE TROCA POR AVARIA*\n"
-                         f"Controle: {_num_troca_test}\nLoja: {loja_atual_usuario}\n"
-                         "Fornecedor: FORNECEDOR DE TESTE\nStatus anterior: Troca pendente\n"
-                         "Novo status: Troca realizada\n"
-                         f"Data da atualização: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y %H:%M:%S')}\n"
-                         f"Atualizado por: {user_info['nome']}\nObservação: Teste de notificação")
-                    ]
-                    _ok_test, _enviadas_test, _total_test, _ = _enviar_fluxo_teste_chat("troca", _num_troca_test, _msgs_troca_test)
-                    if _ok_test:
-                        st.success(f"Fluxo de troca enviado: {_enviadas_test}/{_total_test} mensagens na mesma conversa.")
-                    else:
-                        st.error(f"Falha na mensagem {_enviadas_test}/{_total_test} do teste. Consulte os Logs do Streamlit.")
-            with _cols_test_chat[2]:
-                if st.button("🧪 Testar Bonificação + Baixa", key="btn_testar_fluxo_bonf_baixa_chat", use_container_width=True):
-                    _nf_test = f"NF-ENTRADA-TESTE-{_stamp_test_chat}"
-                    _nf_transferencia_test = f"NF-TRANSFERENCIA-TESTE-{_stamp_test_chat}"
-                    _data_test = datetime.now(ZoneInfo("America/Manaus")).strftime("%d/%m/%Y %H:%M:%S")
-                    _msgs_bonf_test = [
-                        (f"🎁 *{_rotulo_nova_bonificacao('Bonificação')}*\n"
-                         f"Nota fiscal: {_nf_test}\nTipo: Bonificação\nLoja: {loja_atual_usuario}\n"
-                         "Produto: PRODUTO DE TESTE\nValor: R$ 100,00\nStatus: Disponível\n"
-                         f"Data de entrada: {_data_test}"),
-                        ("✏️ *ATUALIZAÇÃO DE BONIFICAÇÃO*\n"
-                         f"Nota fiscal: {_nf_test}\nLoja: {loja_atual_usuario}\n"
-                         "Status anterior: Disponível\nNovo status: Parcialmente Utilizada\n"
-                         f"Data da atualização: {_data_test}\nAtualizado por: {user_info['nome']}")
-                    ]
-                    _msgs_transferencia_test = [
-                        (f"🎁 *{_rotulo_nova_bonificacao('Transferência de Bonificação')}*\n"
-                         f"Nota fiscal de transferência: {_nf_transferencia_test}\n"
-                         f"Loja: {loja_atual_usuario}\nProduto: PRODUTO DE TESTE\n"
-                         "Valor: R$ 100,00\nStatus: Disponível\n"
-                         f"Data de entrada: {_data_test}")
-                    ]
-                    _msgs_baixa_test = [
-                        ("📉 *NOVA BAIXA DE AVARIA REGISTRADA*\n"
-                         f"Loja: {loja_atual_usuario}\nData: {_data_test}\n"
-                         f"Nota de transferência de bonificação utilizada: {_nf_transferencia_test}\n"
-                         "Status da nota de transferência: Totalmente Utilizada\n"
-                         f"Nota de entrada de bonificação utilizada: {_nf_test}\n"
-                         "Produto: PRODUTO DE TESTE\nQuantidade: 1,000 kg/cx\n"
-                         "Valor utilizado do saldo: R$ 25,00\nSaldo disponível após o uso: R$ 75,00\n"
-                         "Status da nota de entrada: Parcialmente Utilizada"),
-                        ("✏️ *ATUALIZAÇÃO DE BAIXA DE AVARIA*\n"
-                         f"Nota de transferência de bonificação utilizada: {_nf_transferencia_test}\n"
-                         f"Nota de entrada de bonificação: {_nf_test}\n"
-                         "Produto: PRODUTO DE TESTE\nValor utilizado do saldo: R$ 5,00\n"
-                         "Saldo disponível após o uso: R$ 70,00\n"
-                         "Status da nota de entrada: Parcialmente Utilizada\n"
-                         f"Data da atualização: {_data_test}\nAtualizado por: {user_info['nome']}")
-                    ]
-                    _ok_bonf_test, _enviadas_bonf, _total_bonf, _ = _enviar_fluxo_teste_chat("bonificacao", _nf_test, _msgs_bonf_test)
-                    _ok_transfer_test, _enviadas_transfer, _total_transfer, _ = _enviar_fluxo_teste_chat("bonificacao", _nf_transferencia_test, _msgs_transferencia_test)
-                    _ok_baixa_test, _enviadas_baixa, _total_baixa, _ = _enviar_fluxo_teste_chat("bonificacao", _nf_test, _msgs_baixa_test)
-                    _ok_test = _ok_bonf_test and _ok_transfer_test and _ok_baixa_test
-                    _enviadas_test = _enviadas_bonf + _enviadas_transfer + _enviadas_baixa
-                    _total_test = _total_bonf + _total_transfer + _total_baixa
-                    if _ok_test:
-                        st.success(f"Fluxo enviado: {_enviadas_test}/{_total_test} mensagens. A nota de transferência foi citada na abertura da baixa; atualizações seguem pela NF de entrada.")
-                    else:
-                        if not _ok_bonf_test:
-                            _etapa_falha_test = f"bonificação, mensagem {_enviadas_bonf + 1}/{_total_bonf}"
-                            _enviadas_test = _enviadas_bonf
-                        elif not _ok_transfer_test:
-                            _etapa_falha_test = f"transferência, mensagem {_enviadas_transfer + 1}/{_total_transfer}"
-                            _enviadas_test = _enviadas_bonf + _enviadas_transfer
-                        else:
-                            _etapa_falha_test = f"baixa, mensagem {_enviadas_baixa + 1}/{_total_baixa}"
-                            _enviadas_test = _enviadas_bonf + _enviadas_transfer + _enviadas_baixa
-                        st.error(f"Envio parcial: {_enviadas_test}/{_total_test} mensagens concluídas. Falha na etapa de {_etapa_falha_test}. Consulte os Logs do Streamlit para o detalhe do Google Chat.")
+            _lojas_teste_operacional = ["LOJA 02 NOVA CIDADE", "LOJA 03 TERRA NOVA", "LOJA 04 MANOA", "LOJA 05 ZUMBI", "LOJA 06 OSWALDO FROTA", "LOJA 07 MOSAICO"]
+            if "_id_roteiro_teste_operacional" not in st.session_state:
+                st.session_state["_id_roteiro_teste_operacional"] = datetime.now(ZoneInfo("America/Manaus")).strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6].upper()
+            _loja_teste_key = "_loja_roteiro_teste_operacional"
+            if _loja_teste_key not in st.session_state:
+                st.session_state[_loja_teste_key] = loja_atual_usuario if loja_atual_usuario in _lojas_teste_operacional else _lojas_teste_operacional[0]
 
+            _col_loja_teste, _col_novo_roteiro = st.columns([3, 1], vertical_alignment="bottom")
+            with _col_loja_teste:
+                _loja_teste_operacional = st.selectbox("Loja usada nas mensagens simuladas", _lojas_teste_operacional, key=_loja_teste_key)
+            with _col_novo_roteiro:
+                if st.button("♻️ Novo roteiro", key="btn_novo_roteiro_teste_operacional", use_container_width=True):
+                    st.session_state["_id_roteiro_teste_operacional"] = datetime.now(ZoneInfo("America/Manaus")).strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6].upper()
+                    st.rerun()
+
+            _id_roteiro_teste = st.session_state["_id_roteiro_teste_operacional"]
+            _ref_rom_teste = f"ROM-TESTE-{_id_roteiro_teste}"
+            _nf_entrada_teste = f"NF-ENTRADA-TESTE-{_id_roteiro_teste}"
+            _nf_transferencia_teste = f"NF-TRANSFERENCIA-TESTE-{_id_roteiro_teste}"
+            _data_hora_teste = datetime.now(ZoneInfo("America/Manaus")).strftime("%d/%m/%Y %H:%M:%S")
+            st.info(f"Roteiro ativo: {_id_roteiro_teste}. As etapas relacionadas reutilizam as mesmas referências para cair nos mesmos tópicos do fluxo real.")
+
+            def _botao_etapa_teste_chat(rotulo, tipo_thread, referencia_thread, mensagem, chave_botao):
+                if st.button(rotulo, key=chave_botao, use_container_width=True):
+                    with spinner_supernova("Enviando etapa de teste ao Google Chat..."):
+                        _ok_etapa, _enviadas_etapa, _total_etapa, _thread_etapa = _enviar_fluxo_teste_chat(tipo_thread, referencia_thread, [mensagem])
+                    if _ok_etapa:
+                        st.success(f"Etapa enviada ({_enviadas_etapa}/{_total_etapa}). Confira o tópico: {_thread_etapa}")
+                    else:
+                        st.error(f"Falha no envio da etapa ({_enviadas_etapa}/{_total_etapa}). Confira os Logs do Streamlit Cloud.")
+
+            _col_etapas_teste = st.columns(3)
+            _etapas_teste_operacional = [
+                ("1️⃣ Cadastrar romaneio", "romaneio", _ref_rom_teste,
+                 "📋 *NOVO ROMANEIO CADASTRADO*\n"
+                 f"Número: {_ref_rom_teste}\nOperação: Compra\nLoja: {_loja_teste_operacional}\n"
+                 f"Fornecedora: FORNECEDOR DE TESTE\nConferente: {user_info['nome']}\nData: {_data_hora_teste}\n"
+                 "Itens: 1\nPrimeiro item: PRODUTO DE TESTE"),
+                ("2️⃣ Atualizar romaneio", "romaneio", _ref_rom_teste,
+                 "📋 *ATUALIZAÇÃO DO ROMANEIO RELACIONADO À TRATATIVA*\n"
+                 f"Romaneio: {_ref_rom_teste}\nFornecedor: FORNECEDOR DE TESTE\nStatus anterior: Pendente\n"
+                 f"Novo status: Nota Emitida\nData da atualização: {_data_hora_teste}\nAtualizado por: {user_info['nome']}"),
+                ("3️⃣ Cadastrar bonificação", "bonificacao", _nf_entrada_teste,
+                 "🎁 *NOVA BONIFICAÇÃO CADASTRADA*\n"
+                 f"Nota fiscal: {_nf_entrada_teste}\nTipo: Bonificação\nLoja: {_loja_teste_operacional}\n"
+                 "Produto: PRODUTO DE TESTE\nValor: R$ 100,00\nStatus: Disponível\n"
+                 f"Data de entrada: {_data_hora_teste}"),
+                ("4️⃣ Atualizar bonificação", "bonificacao", _nf_entrada_teste,
+                 "✏️ *BONIFICAÇÃO ATUALIZADA*\n"
+                 f"Nota fiscal: {_nf_entrada_teste}\nLoja: {_loja_teste_operacional}\nProduto: PRODUTO DE TESTE\n"
+                 f"Status anterior: Disponível\nNovo status: Parcialmente Utilizada\nData da atualização: {_data_hora_teste}\n"
+                 f"Atualizado por: {user_info['nome']}"),
+                ("5️⃣ Cadastrar transferência", "bonificacao", _nf_transferencia_teste,
+                 "🎁 *NOVA TRANSFERÊNCIA DE BONIFICAÇÃO CADASTRADA*\n"
+                 f"Nota fiscal de transferência: {_nf_transferencia_teste}\nLoja: {_loja_teste_operacional}\n"
+                 "Produto: PRODUTO DE TESTE\nValor: R$ 100,00\nStatus: Disponível\n"
+                 f"Data de entrada: {_data_hora_teste}"),
+                ("6️⃣ Baixa de avaria (parcial)", "bonificacao", _nf_entrada_teste,
+                 "📉 *NOVA BAIXA DE AVARIA REGISTRADA*\n"
+                 f"Loja: {_loja_teste_operacional}\nData: {_data_hora_teste}\n"
+                 f"Nota de transferência utilizada: {_nf_transferencia_teste}\nStatus da transferência: Totalmente Utilizada\n"
+                 f"Nota de entrada: {_nf_entrada_teste}\nProduto: PRODUTO DE TESTE\nQuantidade: 1,000 kg/cx\n"
+                 "Valor utilizado: R$ 25,00\nSaldo após a baixa: R$ 75,00\nStatus da nota de entrada: Parcialmente Utilizada"),
+                ("7️⃣ Atualizar transferência", "bonificacao", _nf_transferencia_teste,
+                 "🔄 *ATUALIZAÇÃO DE TRANSFERÊNCIA DE BONIFICAÇÃO*\n"
+                 f"Nota de transferência: {_nf_transferencia_teste}\nStatus: Totalmente Utilizada\n"
+                 f"Loja da baixa: {_loja_teste_operacional}\nNota de entrada vinculada: {_nf_entrada_teste}\n"
+                 "Valor da avaria: R$ 25,00"),
+                ("8️⃣ Atualizar baixa de avaria", "bonificacao", _nf_entrada_teste,
+                 "✏️ *ATUALIZAÇÃO DE BAIXA DE AVARIA*\n"
+                 f"Nota de transferência utilizada: {_nf_transferencia_teste}\nNota de entrada: {_nf_entrada_teste}\n"
+                 f"Loja: {_loja_teste_operacional}\nProduto: PRODUTO DE TESTE\nQuantidade: 1,000 kg/cx\n"
+                 "Valor utilizado: R$ 5,00\nSaldo após a baixa: R$ 70,00\nStatus da nota de entrada: Parcialmente Utilizada\n"
+                 f"Data da atualização: {_data_hora_teste}\nAtualizado por: {user_info['nome']}"),
+                ("9️⃣ Finalizar (saldo zero)", "bonificacao", _nf_entrada_teste,
+                 "📉 *NOVA BAIXA DE AVARIA REGISTRADA — ETAPA FINAL DO TESTE*\n"
+                 f"Loja: {_loja_teste_operacional}\nData: {_data_hora_teste}\n"
+                 f"Nota de transferência utilizada: {_nf_transferencia_teste}\nNota de entrada: {_nf_entrada_teste}\n"
+                 "Produto: PRODUTO DE TESTE\nValor utilizado: R$ 70,00\nSaldo após a baixa: R$ 0,00\n"
+                 "Status da nota de entrada: Totalmente Utilizada")
+            ]
+            for _idx_etapa, (_rotulo_etapa, _tipo_thread_etapa, _ref_thread_etapa, _mensagem_etapa, _chave_etapa) in enumerate(
+                [(rotulo, tipo, ref, msg, f"btn_etapa_teste_operacional_{i}") for i, (rotulo, tipo, ref, msg) in enumerate(_etapas_teste_operacional, start=1)],
+                start=1
+            ):
+                with _col_etapas_teste[(_idx_etapa - 1) % len(_col_etapas_teste)]:
+                    _botao_etapa_teste_chat(_rotulo_etapa, _tipo_thread_etapa, _ref_thread_etapa, _mensagem_etapa, _chave_etapa)
+
+            st.caption("Destinos esperados: as duas etapas de romaneio compartilham o tópico do romaneio; cadastro e atualização de bonificação compartilham o tópico da nota de entrada; cadastro e atualização da transferência compartilham o tópico da nota transferida; baixas e encerramento ficam no tópico da nota de entrada. Use “Novo roteiro” para começar outra simulação.")
             st.markdown("---")
             st.markdown("### 🔔 Notificações Nativas")
             notif_desktop_toggle = st.toggle(
