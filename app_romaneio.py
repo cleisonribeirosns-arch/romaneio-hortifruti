@@ -364,6 +364,29 @@ components.html(f"""
             }}
         }}
     }}, true);
+
+    // Enter searches product text as typed; in other forms it moves to the next field.
+    parentDoc.addEventListener('keydown', function(e) {{
+        if (e.key !== 'Enter' || e.isComposing || e.shiftKey) return;
+        const input = e.target;
+        if (!(input instanceof parentDoc.defaultView.HTMLInputElement) || input.disabled) return;
+        const form = input.closest('form');
+        if (!form) return;
+        const label = (input.getAttribute('aria-label') || '').toLowerCase();
+        if (label.includes('buscar produto')) {{
+            e.preventDefault();
+            const submit = form.querySelector('button[type="submit"]');
+            if (submit) submit.click();
+            return;
+        }}
+        const fields = Array.from(form.querySelectorAll('input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled])'))
+            .filter(el => el.offsetParent !== null && el.type !== 'file' && el.type !== 'submit' && el.type !== 'button');
+        const index = fields.indexOf(input);
+        if (index >= 0 && index < fields.length - 1) {{
+            e.preventDefault();
+            fields[index + 1].focus();
+        }}
+    }}, true);
 }})();
 </script>
 """, height=0)
@@ -4386,7 +4409,7 @@ else:
                     _code_t = str(_prod_t[0] or "").strip().lower()
                     _bar_t = str(_prod_t[1] or "").strip().lower()
                     _desc_t = str(_prod_t[2] or "").strip().lower()
-                    if _query_t == _code_t or (_bar_t and _codigos_barras_equivalentes(_query_t, _bar_t)) or _query_t in _desc_t:
+                    if _query_t == _code_t or (_bar_t and _codigos_barras_equivalentes(_query_t, _bar_t)) or _query_t == _desc_t:
                         _matches_t.append(_prod_t)
             if len(_matches_t) == 1:
                 st.session_state[_kp] = _matches_t[0]
@@ -4754,7 +4777,7 @@ else:
                         _code = str(_lab.split(" | ", 1)[0]).strip().lower()
                         _bar = str(prod_bar_dict.get(_lab, "")).strip().lower()
                         _desc = str(prod_dict[_lab][0] or "").strip().lower()
-                        if _qprod == _code or (_bar and _codigos_barras_equivalentes(_qprod, _bar)) or _qprod in _desc:
+                        if _qprod == _code or (_bar and _codigos_barras_equivalentes(_qprod, _bar)) or _qprod == _desc:
                             _matches_rom.append(_lab)
                 if len(_matches_rom) == 1:
                     st.session_state[_prod_widget_key] = _matches_rom[0]
@@ -5716,14 +5739,7 @@ else:
                     lojas_baixa_sel = st.selectbox("LOJAS", options=lista_lojas_reg, index=idx_l_ativa, key=f"bx_loja_{bx_suf}")
                     
                     opcoes_transf_ref = [item["nf_entrada"] for item in notas_transf_ativa] if notas_transf_ativa else []
-                    opcoes_transf_ref_com_manual = ["-- Não se aplica (Loja 02) / Digitar Manualmente --"] + opcoes_transf_ref
-
-                    escolha_ref_transf = st.selectbox("Ref. Bon. transferen (Opcional para Loja 02)", options=opcoes_transf_ref_com_manual, key=f"bx_ref_transf_sel_{bx_suf}")
-
-                    if escolha_ref_transf == "-- Não se aplica (Loja 02) / Digitar Manualmente --":
-                        ref_bon_transf = st.text_input("Digite o N° da Nota de Transferência (Opcional na Loja 02)", value="", key=f"bx_ref_transf_manual_{bx_suf}")
-                    else:
-                        ref_bon_transf = escolha_ref_transf
+                    ref_bon_transf = st.text_input("Ref. Bon. transferência (opcional para Loja 02)", value="", key=f"bx_ref_transf_manual_{bx_suf}")
                     opcoes_nf_entrada = [item["nf_entrada"] for item in notas_com_saldo_ativa if not any(t["nf_entrada"] == item["nf_entrada"] for t in notas_transf_ativa)] if notas_com_saldo_ativa else ["Nenhuma Nota Disponível"]
                     nf_b_entrada_sel = st.selectbox("NF de B. ENTRADA", options=opcoes_nf_entrada, key=f"bx_nf_ent_{bx_suf}")
                     prod_hort_sel = st.selectbox("Produto Hortifrúti", options=[""] + lista_opcoes_prod_v, index=0, key=f"bx_prod_{bx_suf}")
@@ -5745,9 +5761,6 @@ else:
                 if btn_enviar_baixa:
                     is_loja_02 = str(lojas_baixa_sel).strip().upper() == "LOJA 02 NOVA CIDADE"
                     ref_transf_limpa = str(ref_bon_transf or "").strip()
-                    if ref_transf_limpa == "-- Não se aplica (Loja 02) / Digitar Manualmente --":
-                        ref_transf_limpa = ""
-
                     if not lojas_baixa_sel or (not is_loja_02 and not ref_transf_limpa) or nf_b_entrada_sel == "Nenhuma Nota Disponível" or not prod_hort_sel:
                         if is_loja_02:
                             st.error("Preencha todos os campos obrigatórios (Loja, NF de Entrada e Produto Hortifrúti).")
