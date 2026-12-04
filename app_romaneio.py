@@ -5986,11 +5986,17 @@ else:
                 st.dataframe(df_tr_show[["N° Nota de Transferência", "Loja Origem", "Produto Hortifrúti", "Valor Original (R$)", "Saldo Disponível (R$)"]], use_container_width=True, hide_index=True, height=180)
 
         prods_cad_v = carregar_produtos_cached()
-        lista_opcoes_prod_v = []
+        produtos_baixa_catalogo = []
         for p in prods_cad_v:
-            c_prod = p[0] if p[0] and str(p[0]).strip() else "S/Cód"
-            c_bar = p[1] if p[1] and str(p[1]).strip() else "S/Barras"
-            lista_opcoes_prod_v.append(f"{c_prod} | Barras: {c_bar} | {p[2]}")
+            c_prod = str(p[0]).strip() if p[0] and str(p[0]).strip() else "S/Cód"
+            c_bar = str(p[1]).strip() if p[1] and str(p[1]).strip() else "S/Barras"
+            nome_prod = str(p[2] or "").strip()
+            produtos_baixa_catalogo.append({
+                "opcao": f"{c_prod} | Barras: {c_bar} | {nome_prod}",
+                "codigo": c_prod,
+                "barras": c_bar,
+                "nome": nome_prod,
+            })
 
         with st.expander("➕ Registrar Nova Baixa de Avaria", expanded=False):
             lista_lojas_reg = ["LOJA 02 NOVA CIDADE", "LOJA 03 TERRA NOVA", "LOJA 04 MANOA", "LOJA 05 ZUMBI", "LOJA 06 OSWALDO FROTA", "LOJA 07 MOSAICO"]
@@ -6038,6 +6044,41 @@ else:
             with ctl_hint:
                 st.caption(f"Produtos nesta baixa: {st.session_state[qtd_produtos_key]} (até 20)")
 
+            opcoes_filtradas_por_linha = {}
+            st.caption("Pesquise pelo código completo do produto ou por parte do nome. Código numérico retorna somente correspondência exata.")
+            for indice_busca in range(int(st.session_state[qtd_produtos_key])):
+                chave_busca_prod = f"bx_busca_prod_{bx_suf}_{indice_busca}"
+                busca_prod = st.text_input(
+                    f"Buscar produto {indice_busca + 1} por código ou nome",
+                    key=chave_busca_prod,
+                    placeholder="Digite o código completo ou o nome do produto",
+                ).strip()
+                if busca_prod.isdigit():
+                    resultados_busca = [
+                        item for item in produtos_baixa_catalogo
+                        if item["codigo"].strip() == busca_prod
+                    ]
+                elif busca_prod:
+                    busca_normalizada = _normalizar_cabecalho_excel(busca_prod)
+                    resultados_busca = [
+                        item for item in produtos_baixa_catalogo
+                        if busca_normalizada in _normalizar_cabecalho_excel(item["nome"])
+                        or busca_prod.casefold() in item["codigo"].casefold()
+                    ]
+                else:
+                    resultados_busca = produtos_baixa_catalogo
+
+                opcoes_linha = [item["opcao"] for item in resultados_busca]
+                opcoes_filtradas_por_linha[indice_busca] = opcoes_linha
+                chave_produto_linha = f"bx_prod_{bx_suf}_{indice_busca}"
+                if st.session_state.get(chave_produto_linha, "") not in [""] + opcoes_linha:
+                    st.session_state[chave_produto_linha] = ""
+                if busca_prod and not opcoes_linha:
+                    st.warning(
+                        f"Nenhum produto encontrado para {busca_prod}. "
+                        "Confira o código ou cadastre o produto em Cadastros > Produtos."
+                    )
+
             with st.form(f"form_registro_baixa_modelo_{bx_suf}", clear_on_submit=False):
                 ref_bon_transf = st.selectbox(
                     "Ref. Bon. transferência (opcional)",
@@ -6059,8 +6100,9 @@ else:
                     with col_produto:
                         produto = st.selectbox(
                             "Produto Hortifrúti",
-                            options=[""] + lista_opcoes_prod_v,
+                            options=[""] + opcoes_filtradas_por_linha.get(indice_produto, []),
                             key=f"bx_prod_{bx_suf}_{indice_produto}",
+                            placeholder="Pesquise acima para localizar o produto",
                         )
                     with col_qtd:
                         quantidade = st.text_input(
