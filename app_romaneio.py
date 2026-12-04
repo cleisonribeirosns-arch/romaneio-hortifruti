@@ -5667,27 +5667,38 @@ else:
         with spinner_supernova("Carregando baixas de avarias..."):
             st.title("📉 Registro de Baixas das Avarias")
         loja_ativa_sessao = user_info.get("loja_atual", "LOJA 02 NOVA CIDADE")
+
+        def _normalizar_chave_baixa(valor):
+            texto = unicodedata.normalize("NFKD", str(valor or ""))
+            texto = "".join(caractere for caractere in texto if not unicodedata.combining(caractere))
+            return re.sub(r"[^a-z0-9]+", "", texto.casefold())
+
+        def _eh_nota_transferencia_baixa(tipo):
+            return "transferencia" in _normalizar_chave_baixa(tipo)
+
         if "baixa_form_suffix" not in st.session_state:
             st.session_state["baixa_form_suffix"] = 0
         bx_suf = st.session_state["baixa_form_suffix"]
 
         conn_bx_chk, db_tbx_chk = get_db_connection()
         try:
-            df_baixar_hist = pd.read_sql_query("SELECT nf_b_entrada, ref_bon_transferen, valor_total_avaria FROM baixas_avarias", conn_bx_chk)
+            df_baixar_hist = pd.read_sql_query("SELECT loja_baixa, nf_b_entrada, ref_bon_transferen, valor_total_avaria FROM baixas_avarias", conn_bx_chk)
         finally:
             conn_bx_chk.close()
 
         total_baixado_por_nota = {}
         notas_transf_ja_utilizadas = set()
         if not df_baixar_hist.empty:
-            totais_por_nf = df_baixar_hist.groupby("nf_b_entrada")["valor_total_avaria"].sum()
-            for nf_e, val_bx in totais_por_nf.items():
-                total_baixado_por_nota[str(nf_e).strip()] = float(val_bx)
+            totais_por_nf = df_baixar_hist.groupby(["loja_baixa", "nf_b_entrada"])["valor_total_avaria"].sum()
+            for (loja_nf, nf_e), val_bx in totais_por_nf.items():
+                chave_nf_loja = (_normalizar_chave_baixa(loja_nf), str(nf_e).strip())
+                total_baixado_por_nota[chave_nf_loja] = float(val_bx)
             
             for _, r_bx in df_baixar_hist.iterrows():
                 ref_transf_usada = str(r_bx["ref_bon_transferen"]).strip()
                 if ref_transf_usada:
-                    notas_transf_ja_utilizadas.add(ref_transf_usada)
+                    loja_baixa_usada = _normalizar_chave_baixa(r_bx.get("loja_baixa", ""))
+                    notas_transf_ja_utilizadas.add((loja_baixa_usada, ref_transf_usada))
 
         conn_b_all, db_tb_all = get_db_connection()
         try:
@@ -5699,13 +5710,13 @@ else:
                     tipo_b_reg = str(r_b.get("tipo_bonificacao", "Bonificação")).strip().lower()
                     val_orig_b = float(r_b["valor_bonificacao"])
                     
-                    if "transferência" in tipo_b_reg:
-                        if num_nf_b in notas_transf_ja_utilizadas:
+                    if _eh_nota_transferencia_baixa(tipo_b_reg):
+                        if (_normalizar_chave_baixa(r_b.get("loja", "")), num_nf_b) in notas_transf_ja_utilizadas:
                             novo_st_auto = "Totalmente Utilizada"
                         else:
                             novo_st_auto = "Disponível"
                     else:
-                        baixado_b = total_baixado_por_nota.get(num_nf_b, 0.0)
+                        baixado_b = total_baixado_por_nota.get((_normalizar_chave_baixa(r_b.get("loja", "")), num_nf_b), 0.0)
                         saldo_b = max(0.0, val_orig_b - baixado_b)
                         if saldo_b <= 0:
                             novo_st_auto = "Totalmente Utilizada"
@@ -5730,7 +5741,8 @@ else:
         dict_valor_orig_por_nf = {}
         if not df_todas_bonf.empty:
             for _, r_b in df_todas_bonf.iterrows():
-                dict_valor_orig_por_nf[str(r_b["numero_nota"]).strip()] = float(r_b["valor_bonificacao"])
+                chave_valor_nf = (_normalizar_chave_baixa(r_b.get("loja", "")), str(r_b["numero_nota"]).strip())
+                dict_valor_orig_por_nf[chave_valor_nf] = float(r_b["valor_bonificacao"])
 
         notas_com_saldo_ativa = []
         notas_com_saldo_todas_lojas = []
@@ -5751,12 +5763,12 @@ else:
                     "valor_original": val_original
                 }
                 
-                if "Transferência" in tipo_b_reg:
-                    if num_nf_ent not in notas_transf_ja_utilizadas:
+                if _eh_nota_transferencia_baixa(tipo_b_reg):
+                    if (_normalizar_chave_baixa(loja_reg), num_nf_ent) not in notas_transf_ja_utilizadas:
                         item_dict["saldo_restante"] = val_original
                         notas_transf_ativa.append(item_dict)
                 else:
-                    ja_baixado = total_baixado_por_nota.get(num_nf_ent, 0.0)
+                    ja_baixado = total_baixado_por_nota.get((_normalizar_chave_baixa(loja_reg), num_nf_ent), 0.0)
                     saldo_restante_nota = max(0.0, val_original - ja_baixado)
                     
                     if saldo_restante_nota > 0:
@@ -5802,16 +5814,19 @@ else:
             idx_l_ativa = lista_lojas_reg.index(loja_ativa_sessao) if loja_ativa_sessao in lista_lojas_reg else 0
             lojas_baixa_sel = st.selectbox("LOJAS", options=lista_lojas_reg, index=idx_l_ativa, key=f"bx_loja_{bx_suf}")
 
-            loja_baixa_norm = str(lojas_baixa_sel or "").strip().casefold()
-            opcoes_transf_ref = [
-                item["nf_entrada"] for item in notas_transf_ativa
-                if str(item.get("loja", "")).strip().casefold() == loja_baixa_norm
-            ]
-            opcoes_nf_entrada = [
-                item["nf_entrada"] for item in notas_com_saldo_todas_lojas
-                if str(item.get("loja", "")).strip().casefold() == loja_baixa_norm
-                and not any(t["nf_entrada"] == item["nf_entrada"] for t in notas_transf_ativa)
-            ]
+            loja_baixa_norm = _normalizar_chave_baixa(lojas_baixa_sel)
+            opcoes_transf_ref = list(dict.fromkeys(
+                str(item["nf_entrada"]).strip()
+                for item in notas_transf_ativa
+                if _normalizar_chave_baixa(item.get("loja", "")) == loja_baixa_norm
+                and str(item.get("nf_entrada", "")).strip()
+            ))
+            opcoes_nf_entrada = list(dict.fromkeys(
+                str(item["nf_entrada"]).strip()
+                for item in notas_com_saldo_todas_lojas
+                if _normalizar_chave_baixa(item.get("loja", "")) == loja_baixa_norm
+                and str(item.get("nf_entrada", "")).strip()
+            ))
             ref_key_bx = f"bx_ref_transf_sel_{bx_suf}"
             nf_key_bx = f"bx_nf_ent_{bx_suf}"
             if st.session_state.get(ref_key_bx, "") not in [""] + opcoes_transf_ref:
@@ -5819,19 +5834,68 @@ else:
             if st.session_state.get(nf_key_bx, "") not in [""] + opcoes_nf_entrada:
                 st.session_state[nf_key_bx] = ""
 
+            qtd_produtos_key = f"bx_qtd_produtos_{bx_suf}"
+            if qtd_produtos_key not in st.session_state:
+                st.session_state[qtd_produtos_key] = 1
+            if st.session_state.pop(f"bx_limpar_produtos_apos_salvar_{bx_suf}", False):
+                for indice_limpar in range(20):
+                    st.session_state.pop(f"bx_prod_{bx_suf}_{indice_limpar}", None)
+                    st.session_state.pop(f"bx_qtd_{bx_suf}_{indice_limpar}", None)
+                    st.session_state.pop(f"bx_val_{bx_suf}_{indice_limpar}", None)
+                st.session_state.pop(f"bx_file_{bx_suf}", None)
+                st.session_state[qtd_produtos_key] = 1
+            ctl_add, ctl_hint = st.columns([1, 3], vertical_alignment="center")
+            with ctl_add:
+                if st.button("➕ Adicionar produto", key=f"bx_add_produto_{bx_suf}", disabled=st.session_state[qtd_produtos_key] >= 20):
+                    st.session_state[qtd_produtos_key] = min(20, int(st.session_state[qtd_produtos_key]) + 1)
+                    st.rerun()
+            with ctl_hint:
+                st.caption(f"Produtos nesta baixa: {st.session_state[qtd_produtos_key]} (até 20)")
+
             with st.form(f"form_registro_baixa_modelo_{bx_suf}", clear_on_submit=False):
-                col_m1, col_m2, col_m3 = st.columns(3)
-                with col_m1:
-                    ref_bon_transf = st.selectbox("Ref. Bon. transferência (opcional)", options=[""] + opcoes_transf_ref, key=ref_key_bx)
-                    nf_b_entrada_sel = st.selectbox("NF de B. ENTRADA (opcional se não houver nota disponível)", options=[""] + opcoes_nf_entrada, key=nf_key_bx)
-                    prod_hort_sel = st.selectbox("Produto Hortifrúti", options=[""] + lista_opcoes_prod_v, index=0, key=f"bx_prod_{bx_suf}")
-                with col_m3:
-                    qtd_kg_cx_str = st.text_input("Qtd (kg/cx)", value="", placeholder="", key=f"bx_qtd_{bx_suf}")
-                    valor_total_avaria_str = st.text_input("Valor Total Avaria (R$)", value="", placeholder="", key=f"bx_val_{bx_suf}")
-                    nf_baixa_file = st.file_uploader("NF da baixa (Anexo)", type=["pdf", "png", "jpg", "jpeg"], key=f"bx_file_{bx_suf}")
+                ref_bon_transf = st.selectbox(
+                    "Ref. Bon. transferência (opcional)",
+                    options=[""] + opcoes_transf_ref,
+                    key=ref_key_bx,
+                    placeholder="Nenhuma nota disponível",
+                )
+                nf_b_entrada_sel = st.selectbox(
+                    "NF de B. ENTRADA",
+                    options=[""] + opcoes_nf_entrada,
+                    key=nf_key_bx,
+                    placeholder="Nenhuma nota disponível",
+                )
+
+                produtos_baixa = []
+                for indice_produto in range(int(st.session_state[qtd_produtos_key])):
+                    st.markdown(f"**Produto {indice_produto + 1}**")
+                    col_produto, col_qtd, col_valor = st.columns([2, 1, 1])
+                    with col_produto:
+                        produto = st.selectbox(
+                            "Produto Hortifrúti",
+                            options=[""] + lista_opcoes_prod_v,
+                            key=f"bx_prod_{bx_suf}_{indice_produto}",
+                        )
+                    with col_qtd:
+                        quantidade = st.text_input(
+                            "Qtd (kg/cx)",
+                            value="",
+                            placeholder="",
+                            key=f"bx_qtd_{bx_suf}_{indice_produto}",
+                        )
+                    with col_valor:
+                        valor = st.text_input(
+                            "Valor Total Avaria (R$)",
+                            value="",
+                            placeholder="",
+                            key=f"bx_val_{bx_suf}_{indice_produto}",
+                        )
+                    produtos_baixa.append((produto, quantidade, valor))
+
+                nf_baixa_file = st.file_uploader("NF da baixa (Anexo)", type=["pdf", "png", "jpg", "jpeg"], key=f"bx_file_{bx_suf}")
 
                 col_dm1, col_dm2 = st.columns(2)
-                with col_dm1: 
+                with col_dm1:
                     data_baixa_man = seletor_data_unificado("Data da Baixa (Livre)", f"bx_dt_{bx_suf}", dentro_de_form=True)
                 with col_dm2:
                     hora_baixa_aut = datetime.now(ZoneInfo("America/Manaus")).strftime('%H:%M:%S')
@@ -5844,60 +5908,101 @@ else:
                     is_loja_02 = str(lojas_baixa_sel).strip().upper() == "LOJA 02 NOVA CIDADE"
                     ref_transf_limpa = str(ref_bon_transf or "").strip()
                     nf_b_entrada_sel = str(nf_b_entrada_sel or "").strip()
-                    if not lojas_baixa_sel or not prod_hort_sel:
-                        st.error("Preencha a Loja e o Produto Hortifrúti. A nota de entrada e a referência de transferência podem ficar em branco quando não houver notas disponíveis.")
+                    linhas_baixa_validas = []
+                    erros_produtos = []
+                    for indice_produto, (produto, quantidade_str, valor_str) in enumerate(produtos_baixa, start=1):
+                        produto = str(produto or "").strip()
+                        quantidade_str = str(quantidade_str or "").strip()
+                        valor_str = str(valor_str or "").strip()
+                        if not produto and not quantidade_str and not valor_str:
+                            continue
+                        if not produto:
+                            erros_produtos.append(f"Selecione o Produto Hortifrúti da linha {indice_produto}.")
+                            continue
+                        try:
+                            quantidade_f = parse_float_ptbr(quantidade_str)
+                            valor_f = parse_float_ptbr(valor_str)
+                        except Exception:
+                            erros_produtos.append(f"Confira a quantidade e o valor do produto da linha {indice_produto}.")
+                            continue
+                        if quantidade_f <= 0:
+                            erros_produtos.append(f"A quantidade do produto da linha {indice_produto} deve ser maior que zero.")
+                        if valor_f <= 0:
+                            erros_produtos.append(f"O valor da avaria do produto da linha {indice_produto} deve ser maior que zero.")
+                        linhas_baixa_validas.append({
+                            "produto": produto,
+                            "quantidade": float(quantidade_f),
+                            "valor": float(valor_f),
+                        })
+
+                    if not lojas_baixa_sel:
+                        st.error("Preencha a Loja.")
+                    elif erros_produtos:
+                        for erro_produto in erros_produtos:
+                            st.error(erro_produto)
+                    elif not linhas_baixa_validas:
+                        st.error("Informe pelo menos um produto para registrar a baixa.")
                     else:
                         ref_transf_gravar = ref_transf_limpa if ref_transf_limpa else ("N/A (LOJA 02)" if is_loja_02 else "N/A (SEM TRANSFERÊNCIA DISPONÍVEL)")
+                        valor_total_baixa = sum(item["valor"] for item in linhas_baixa_validas)
                         with spinner_supernova("Registrando baixa de avaria e blindando anexo..."):
-                            qtd_val_f = parse_float_ptbr(qtd_kg_cx_str)
-                            val_avaria_f = parse_float_ptbr(valor_total_avaria_str)
-
                             todas_as_notas_com_saldo = notas_com_saldo_todas_lojas + notas_transf_ativa
-                            nota_selecionada_dict = next((item for item in todas_as_notas_com_saldo if item["nf_entrada"] == nf_b_entrada_sel), None)
+                            nota_selecionada_dict = next(
+                                (item for item in todas_as_notas_com_saldo
+                                 if str(item["nf_entrada"]).strip() == nf_b_entrada_sel
+                                 and _normalizar_chave_baixa(item.get("loja", "")) == loja_baixa_norm),
+                                None,
+                            )
                             if not nf_b_entrada_sel:
                                 nota_selecionada_dict = {"saldo_restante": 0.0, "sem_vinculo": True}
                             if nf_b_entrada_sel and not nota_selecionada_dict:
                                 st.error("Nota de entrada inválida para a loja selecionada.")
-                            elif nota_selecionada_dict and not nota_selecionada_dict.get("sem_vinculo") and round(val_avaria_f, 2) > round(nota_selecionada_dict["saldo_restante"], 2):
-                                st.error("❌ O valor da avaria ultrapassa o saldo restante da nota!")
+                            elif nota_selecionada_dict and not nota_selecionada_dict.get("sem_vinculo") and round(valor_total_baixa, 2) > round(float(nota_selecionada_dict["saldo_restante"]), 2):
+                                st.error("❌ O valor total dos produtos ultrapassa o saldo restante da nota!")
                             else:
                                 path_nf_baixa = ""
                                 b64_nf_baixa = ""
                                 if nf_baixa_file:
-                                    if not os.path.exists("uploads"): os.makedirs("uploads")
+                                    if not os.path.exists("uploads"):
+                                        os.makedirs("uploads")
                                     _prefixo_arq = ref_transf_limpa if ref_transf_limpa else ("LOJA02" if is_loja_02 else "SEM_REF")
                                     path_nf_baixa = os.path.join("uploads", f"NF_BAIXA_{_prefixo_arq}_{nf_baixa_file.name}")
                                     bytes_baixa = nf_baixa_file.getbuffer()
-                                    with open(path_nf_baixa, "wb") as f_out: f_out.write(bytes_baixa)
+                                    with open(path_nf_baixa, "wb") as f_out:
+                                        f_out.write(bytes_baixa)
                                     b64_nf_baixa = base64.b64encode(bytes_baixa).decode("utf-8")
 
                                 saldo_disponivel_da_nota_referenciada = float(nota_selecionada_dict["saldo_restante"]) if not nota_selecionada_dict.get("sem_vinculo") else 0.0
-                                novo_saldo_restante_nota = float(saldo_disponivel_da_nota_referenciada - val_avaria_f) if not nota_selecionada_dict.get("sem_vinculo") else 0.0
+                                novo_saldo_restante_nota = max(0.0, saldo_disponivel_da_nota_referenciada - valor_total_baixa) if not nota_selecionada_dict.get("sem_vinculo") else 0.0
                                 conn_ins, db_tins = get_db_connection()
                                 try:
                                     cursor_ins = conn_ins.cursor()
-                                    cursor_ins.execute(
-                                        """
+                                    sql_insert_baixa = """
                                         INSERT INTO baixas_avarias (
                                             loja_baixa, data_baixa, ref_bon_transferen, nf_baixa,
                                             nf_b_entrada, produto_hortifruti, quantidade_kg_cx,
                                             valor_total_avaria, saldo_restante_nota, saldo_total_disponivel,
                                             nf_baixa_b64
                                         ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                                        """ if db_tins == "postgres" else """
+                                    """ if db_tins == "postgres" else """
                                         INSERT INTO baixas_avarias (
                                             loja_baixa, data_baixa, ref_bon_transferen, nf_baixa,
                                             nf_b_entrada, produto_hortifruti, quantidade_kg_cx,
                                             valor_total_avaria, saldo_restante_nota, saldo_total_disponivel,
                                             nf_baixa_b64
                                         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                        """,
-                                        (
-                                            lojas_baixa_sel, data_hora_baixa_str, ref_transf_gravar,
-                                            path_nf_baixa, nf_b_entrada_sel, prod_hort_sel, float(qtd_val_f), float(val_avaria_f),
-                                            float(novo_saldo_restante_nota), float(saldo_disponivel_da_nota_referenciada), b64_nf_baixa
+                                    """
+                                    for item_baixa in linhas_baixa_validas:
+                                        cursor_ins.execute(
+                                            sql_insert_baixa,
+                                            (
+                                                lojas_baixa_sel, data_hora_baixa_str, ref_transf_gravar,
+                                                path_nf_baixa, nf_b_entrada_sel, item_baixa["produto"],
+                                                item_baixa["quantidade"], item_baixa["valor"],
+                                                float(novo_saldo_restante_nota),
+                                                float(saldo_disponivel_da_nota_referenciada), b64_nf_baixa,
+                                            ),
                                         )
-                                    )
 
                                     if nota_selecionada_dict.get("sem_vinculo"):
                                         st_auto_l2 = "Sem NF de entrada vinculada"
@@ -5908,15 +6013,15 @@ else:
 
                                     if nf_b_entrada_sel:
                                         cursor_ins.execute(
-                                            "UPDATE bonificacoes SET status = %s WHERE TRIM(numero_nota) = TRIM(%s)" if db_tins == "postgres" else "UPDATE bonificacoes SET status = ? WHERE TRIM(numero_nota) = TRIM(?)",
-                                            (st_auto_l2, str(nf_b_entrada_sel).strip())
+                                            "UPDATE bonificacoes SET status = %s WHERE TRIM(numero_nota) = TRIM(%s) AND UPPER(TRIM(loja)) = UPPER(TRIM(%s))" if db_tins == "postgres" else "UPDATE bonificacoes SET status = ? WHERE TRIM(numero_nota) = TRIM(?) AND UPPER(TRIM(loja)) = UPPER(TRIM(?))",
+                                            (st_auto_l2, str(nf_b_entrada_sel).strip(), lojas_baixa_sel)
                                         )
 
                                     _transferencia_bonificacao_atualizada = False
                                     if ref_transf_limpa:
                                         cursor_ins.execute(
-                                            "UPDATE bonificacoes SET status = 'Totalmente Utilizada' WHERE TRIM(numero_nota) = TRIM(%s) AND LOWER(tipo_bonificacao) LIKE '%%transferência%%'" if db_tins == "postgres" else "UPDATE bonificacoes SET status = 'Totalmente Utilizada' WHERE TRIM(numero_nota) = TRIM(?) AND LOWER(tipo_bonificacao) LIKE '%transferência%'",
-                                            (ref_transf_limpa,)
+                                            "UPDATE bonificacoes SET status = 'Totalmente Utilizada' WHERE TRIM(numero_nota) = TRIM(%s) AND LOWER(tipo_bonificacao) LIKE '%%transferência%%' AND UPPER(TRIM(loja)) = UPPER(TRIM(%s))" if db_tins == "postgres" else "UPDATE bonificacoes SET status = 'Totalmente Utilizada' WHERE TRIM(numero_nota) = TRIM(?) AND LOWER(tipo_bonificacao) LIKE '%transferência%' AND UPPER(TRIM(loja)) = UPPER(TRIM(?))",
+                                            (ref_transf_limpa, lojas_baixa_sel)
                                         )
                                         _transferencia_bonificacao_atualizada = cursor_ins.rowcount > 0
 
@@ -5933,15 +6038,18 @@ else:
                                             f"Status da nota de transferência: {'Totalmente Utilizada' if _transferencia_bonificacao_atualizada else 'Sem transferência cadastrada com essa referência'}\n"
                                         )
 
+                                    _linhas_produtos_chat = "\n".join(
+                                        f"- {item['produto']}: {fmt_ptbr(item['quantidade'], 3)} kg/cx — R$ {fmt_ptbr(item['valor'], 2)}"
+                                        for item in linhas_baixa_validas
+                                    )
                                     mensagem_baixa_chat = (
                                         "📉 *NOVA BAIXA DE AVARIA REGISTRADA*\n"
                                         f"Loja: {lojas_baixa_sel}\n"
                                         f"Data: {data_hora_baixa_str}\n"
                                         f"{_linha_transf_chat}"
-                                        f"Nota de entrada de bonificação utilizada: {nf_b_entrada_sel}\n"
-                                        f"Produto: {prod_hort_sel}\n"
-                                        f"Quantidade: {fmt_ptbr(qtd_val_f, 3)} kg/cx\n"
-                                        f"Valor utilizado do saldo: R$ {fmt_ptbr(val_avaria_f, 2)}\n"
+                                        f"Nota de entrada de bonificação utilizada: {nf_b_entrada_sel or 'Nenhuma'}\n"
+                                        f"Produtos:\n{_linhas_produtos_chat}\n"
+                                        f"Valor total utilizado do saldo: R$ {fmt_ptbr(valor_total_baixa, 2)}\n"
                                         f"Saldo disponível após o uso: R$ {fmt_ptbr(novo_saldo_restante_nota, 2)}\n"
                                         f"Status da nota de entrada: {st_auto_l2}"
                                     )
@@ -5960,7 +6068,7 @@ else:
                                             f"Status: {_status_transf_chat}\n"
                                             f"Loja da baixa: {lojas_baixa_sel}\n"
                                             f"Nota de entrada vinculada: {nf_b_entrada_sel or 'Nenhuma'}\n"
-                                            f"Valor da avaria: R$ {fmt_ptbr(val_avaria_f, 2)}"
+                                            f"Valor total da avaria: R$ {fmt_ptbr(valor_total_baixa, 2)}"
                                         )
                                         _chat_transf_ok = enviar_notificacao_google_chat(
                                             _mensagem_status_transferencia,
@@ -5969,6 +6077,7 @@ else:
                                         _status_baixa_chat += " Atualização da transferência enviada ao Google Chat." if _chat_transf_ok else " (Não foi possível enviar a atualização da transferência ao Google Chat.)"
 
                                     st.success("Baixa registrada com sucesso!" + _status_baixa_chat)
+                                    st.session_state[f"bx_limpar_produtos_apos_salvar_{bx_suf}"] = True
                                     st.rerun()
                                 except Exception as e:
                                     conn_ins.rollback()
@@ -6122,8 +6231,9 @@ else:
                                             b64_nf_bx_ed = base64.b64encode(bytes_bx_up).decode("utf-8")
 
                                         nf_ent_ed_limpa = str(nova_nf_b_entrada).strip()
-                                        val_orig_ed = float(dict_valor_orig_por_nf.get(nf_ent_ed_limpa, 0.0))
-                                        ja_baixado_ed = float(total_baixado_por_nota.get(nf_ent_ed_limpa, 0.0))
+                                        chave_nf_ed = (_normalizar_chave_baixa(nova_loja_bx), nf_ent_ed_limpa)
+                                        val_orig_ed = float(dict_valor_orig_por_nf.get(chave_nf_ed, 0.0))
+                                        ja_baixado_ed = float(total_baixado_por_nota.get((_normalizar_chave_baixa(reg_bx_atual["loja_baixa"]), nf_ent_ed_limpa), 0.0))
                                         if nf_ent_ed_limpa == str(reg_bx_atual["nf_b_entrada"]).strip():
                                             ja_baixado_ed = max(0.0, ja_baixado_ed - float(reg_bx_atual["valor_total_avaria"]))
 
