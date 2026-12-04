@@ -6067,7 +6067,9 @@ else:
                         or busca_prod.casefold() in item["codigo"].casefold()
                     ]
                 else:
-                    resultados_busca = produtos_baixa_catalogo
+                    # Exige a pesquisa dedicada antes de abrir opções; o filtro
+                    # nativo do selectbox procura por qualquer trecho do rótulo.
+                    resultados_busca = []
 
                 opcoes_linha = [item["opcao"] for item in resultados_busca]
                 opcoes_filtradas_por_linha[indice_busca] = opcoes_linha
@@ -6100,7 +6102,7 @@ else:
                     col_produto, col_qtd, col_valor = st.columns([2, 1, 1])
                     with col_produto:
                         produto = st.selectbox(
-                            "Produto Hortifrúti",
+                            "Resultado da busca — Produto Hortifrúti",
                             options=[""] + opcoes_filtradas_por_linha.get(indice_produto, []),
                             key=f"bx_prod_{bx_suf}_{indice_produto}",
                             placeholder="Pesquise acima para localizar o produto",
