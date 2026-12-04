@@ -4849,9 +4849,14 @@ else:
         forn_por_nome = {}
         forn_nomes_keys = []
         for f in fornecedores_lista:
-            nome_f = f[0]
-            forn_nomes_keys.append(nome_f)
-            forn_por_nome[nome_f] = str(f[1]).strip() if f[1] else ""
+            nome_f = str(f[0] or "").strip()
+            cod_f = str(f[1] or "").strip()
+            if not nome_f:
+                continue
+            # O mesmo fornecedor pode atender várias lojas; nome+código identifica cada cadastro.
+            opcao_forn = f"{nome_f} | Código: {cod_f or 'S/Código'}"
+            forn_nomes_keys.append(opcao_forn)
+            forn_por_nome[opcao_forn] = (nome_f, cod_f)
 
         if f"val_cod_forn_{k_suffix}" not in st.session_state: st.session_state[f"val_cod_forn_{k_suffix}"] = ""
         if f"val_sel_forn_{k_suffix}" not in st.session_state: st.session_state[f"val_sel_forn_{k_suffix}"] = ""
@@ -4859,9 +4864,7 @@ else:
         def atualizar_por_select():
             s_selecionado = st.session_state.get(f"sel_forn_{k_suffix}", "")
             st.session_state[f"val_sel_forn_{k_suffix}"] = s_selecionado
-            novo_cod = ""
-            if s_selecionado in forn_por_nome:
-                novo_cod = forn_por_nome[s_selecionado]
+            _, novo_cod = forn_por_nome.get(s_selecionado, ("", ""))
             st.session_state[f"val_cod_forn_{k_suffix}"] = novo_cod
             st.session_state[f"in_cod_forn_{k_suffix}"] = novo_cod
 
@@ -4897,7 +4900,7 @@ else:
                     "Fornecedor / Entregador Cadastrado",
                     options=_forns_opcoes,
                     index=_idx_forn,
-                    format_func=lambda n: "" if not n else f"{n} | Código: {forn_por_nome.get(n, '')}",
+                    format_func=lambda opcao: opcao,
                     key=f"sel_forn_{k_suffix}",
                     on_change=atualizar_por_select
                 )
@@ -4921,7 +4924,7 @@ else:
             with col_tel2:
                 pag_a_vista = st.selectbox("Pagamento à Vista?", ["", "SIM", "NÃO"], index=0, placeholder="", key=f"pag_vista_{k_suffix}")
             
-            fornecedor = fornecedor_sel
+            fornecedor = forn_por_nome.get(fornecedor_sel, ("", ""))[0]
             data_pag_str = ""
             if pag_a_vista == "NÃO":
                 data_pag_val = seletor_data_unificado("Data para Pagamento (Livre)", f"pag_{k_suffix}")
