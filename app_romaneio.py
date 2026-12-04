@@ -6045,7 +6045,7 @@ else:
                 st.caption(f"Produtos nesta baixa: {st.session_state[qtd_produtos_key]} (até 20)")
 
             opcoes_filtradas_por_linha = {}
-            st.caption("Pesquise pelo código completo do produto ou por parte do nome. Código numérico retorna somente correspondência exata.")
+            st.caption("Pesquise pelo código completo do produto, pelo código de barras completo ou por parte do nome. Códigos numéricos retornam somente correspondências exatas.")
             for indice_busca in range(int(st.session_state[qtd_produtos_key])):
                 chave_busca_prod = f"bx_busca_prod_{bx_suf}_{indice_busca}"
                 busca_prod = st.text_input(
@@ -6057,6 +6057,7 @@ else:
                     resultados_busca = [
                         item for item in produtos_baixa_catalogo
                         if item["codigo"].strip() == busca_prod
+                        or item["barras"].strip() == busca_prod
                     ]
                 elif busca_prod:
                     busca_normalizada = _normalizar_cabecalho_excel(busca_prod)
