@@ -1728,7 +1728,7 @@ def enviar_notificacao_google_chat_webhook_teste(mensagem, thread_key=None):
         return False
 
 
-def enviar_notificacao_google_chat(mensagem, thread_key=None):
+def enviar_notificacao_google_chat_oficial(mensagem, thread_key=None):
     """Envia uma mensagem pela API OAuth ao espaço oficial do HortiControl."""
     try:
         cfg = st.secrets.get("google_chat_api", {})
@@ -1797,6 +1797,11 @@ def enviar_notificacao_google_chat(mensagem, thread_key=None):
         print(f"GOOGLE CHAT API ERRO INESPERADO: {type(erro).__name__}: {erro}")
         return False
 
+def enviar_notificacao_google_chat(mensagem, thread_key=None):
+    """Mantém operações reais no webhook de teste até a migração ser solicitada."""
+    return enviar_notificacao_google_chat_webhook_teste(mensagem, thread_key=thread_key)
+
+
 def criar_espaco_google_chat_api(nome_espaco, request_id):
     """Cria um espaço nomeado usando credenciais OAuth do usuário em [google_chat_api]."""
     try:
@@ -1858,7 +1863,7 @@ def _rotulo_nova_bonificacao(tipo):
 
 def _enviar_fluxo_teste_chat(tipo, referencia, mensagens, destino="teste"):
     thread_key = _thread_key_google_chat(tipo, referencia)
-    enviar_teste = enviar_notificacao_google_chat if destino == "oficial" else enviar_notificacao_google_chat_webhook_teste
+    enviar_teste = enviar_notificacao_google_chat_oficial if destino == "oficial" else enviar_notificacao_google_chat_webhook_teste
     for indice, mensagem in enumerate(mensagens, start=1):
         # Mantém intervalo entre envios para não exceder a cota de mensagens.
         time_module.sleep(1.1)
@@ -4088,7 +4093,7 @@ else:
                         st.success("Espaço oficial criado. A conta OAuth usada na chamada foi adicionada como membro.")
                         st.write(f"Nome: {_espaco_chat_criado.get('displayName', _nome_espaco_oficial.strip())}")
                         st.code(_espaco_chat_criado["name"], language="text")
-                        st.caption("As operações reais enviam notificações para spaces/AAQAjBnIvQE. Para simular sem gravar dados, escolha abaixo o espaço de teste ou o oficial.")
+                        st.caption("As operações reais continuam no espaço de teste até você solicitar a migração. Para simular sem gravar dados, escolha abaixo o espaço de teste ou o oficial.")
                     else:
                         st.error(f"Não foi possível criar o espaço: {_erro_criacao_chat}")
 
