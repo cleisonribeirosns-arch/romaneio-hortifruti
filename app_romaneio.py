@@ -4088,7 +4088,7 @@ else:
                         st.success("Espaço oficial criado. A conta OAuth usada na chamada foi adicionada como membro.")
                         st.write(f"Nome: {_espaco_chat_criado.get('displayName', _nome_espaco_oficial.strip())}")
                         st.code(_espaco_chat_criado["name"], language="text")
-                        st.caption("Guarde o identificador do espaço. As notificações continuam apontando para o espaço de teste até você solicitar a migração.")
+                        st.caption("As operações reais enviam notificações para o espaço oficial spaces/AAQAjBnIvQE. As simulações marcadas como TESTE continuam no espaço de teste.")
                     else:
                         st.error(f"Não foi possível criar o espaço: {_erro_criacao_chat}")
 
