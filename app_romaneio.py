@@ -5730,14 +5730,47 @@ else:
                                         bytes_up,
                                         getattr(novo_anexo_up, "type", None),
                                     )
+                                _campos_corrigidos_bonf = []
+                                _valor_anterior_bonf = float(reg_obj_atual.get("valor_bonificacao") or 0.0)
+                                if round(_valor_anterior_bonf, 2) != round(float(val_f_edit), 2):
+                                    _campos_corrigidos_bonf.append(
+                                        f"• Valor: R$ {fmt_ptbr(_valor_anterior_bonf, 2)} → R$ {fmt_ptbr(val_f_edit, 2)}"
+                                    )
+                                _loja_anterior_bonf = str(reg_obj_atual.get("loja") or "").strip()
+                                if _loja_anterior_bonf != str(nova_loja_nota or "").strip():
+                                    _campos_corrigidos_bonf.append(
+                                        f"• Loja: {_loja_anterior_bonf or '—'} → {nova_loja_nota or '—'}"
+                                    )
+                                _produto_anterior_bonf = str(reg_obj_atual.get("produto_hortifruti") or "").strip()
+                                if _produto_anterior_bonf != str(novo_prod_nota or "").strip():
+                                    _campos_corrigidos_bonf.append(
+                                        f"• Produto: {_produto_anterior_bonf or '—'} → {novo_prod_nota or '—'}"
+                                    )
+                                _data_anterior_bonf = str(reg_obj_atual.get("data_entrada") or "").split(" ")[0].strip()
+                                _data_nova_bonf = nova_data_input.strftime("%d/%m/%Y") if nova_data_input else ""
+                                if _data_anterior_bonf != _data_nova_bonf:
+                                    _campos_corrigidos_bonf.append(
+                                        f"• Data de entrada: {_data_anterior_bonf or '—'} → {_data_nova_bonf or '—'}"
+                                    )
+                                _status_anterior_bonf = str(reg_obj_atual.get("status") or "").strip()
+                                if _status_anterior_bonf != str(novo_st_nota or "").strip():
+                                    _campos_corrigidos_bonf.append(
+                                        f"• Status: {_status_anterior_bonf or '—'} → {novo_st_nota or '—'}"
+                                    )
+                                if novo_anexo_up:
+                                    _campos_corrigidos_bonf.append(f"• Anexo: substituído por {novo_anexo_up.name}")
+
+                                _lista_campos_corrigidos_bonf = (
+                                    "\n".join(_campos_corrigidos_bonf)
+                                    if _campos_corrigidos_bonf
+                                    else "• Nenhum campo diferente foi detectado."
+                                )
                                 _msg_bonf_atualizada = (
-                                    "✏️ *BONIFICAÇÃO ATUALIZADA*\n"
+                                    "📝 *CORREÇÃO DE BONIFICAÇÃO*\n"
                                     f"Nota fiscal: {reg_obj_atual['numero_nota']}\n"
-                                    f"Loja: {nova_loja_nota}\n"
-                                    f"Produto: {novo_prod_nota}\n"
-                                    f"Status anterior: {reg_obj_atual['status']}\nNovo status: {novo_st_nota}\n"
-                                    f"Data da atualização: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y %H:%M:%S')}\n"
-                                    f"Atualizado por: {user_info['nome']}"
+                                    f"Campos corrigidos:\n{_lista_campos_corrigidos_bonf}\n"
+                                    f"Data da correção: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y %H:%M:%S')}\n"
+                                    f"Corrigido por: {user_info['nome']}"
                                 )
                                 if link_anexo_bonf_atualizado:
                                     _msg_bonf_atualizada += f"\n\n📎 Novo anexo no Drive: {link_anexo_bonf_atualizado}"
@@ -5746,9 +5779,9 @@ else:
                                     thread_key=_thread_key_google_chat("bonificacao", reg_obj_atual["numero_nota"]),
                                 )
                                 if _chat_bonf_atualizada_ok:
-                                    st.success("Registo atualizado e aviso enviado ao Google Chat oficial.")
+                                    st.success("Registro atualizado e correção enviada ao Google Chat (espaço de teste).")
                                 else:
-                                    st.warning("Registo atualizado, mas o Google Chat oficial não confirmou o envio. Confira os Logs.")
+                                    st.warning("Registro atualizado, mas o espaço de teste não confirmou o envio. Confira os Logs.")
                                 if erro_anexo_bonf_atualizado:
                                     st.warning("O anexo novo foi salvo no registro, mas não foi enviado ao Drive.")
                                 st.rerun()
