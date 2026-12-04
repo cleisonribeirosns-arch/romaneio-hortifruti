@@ -14,6 +14,7 @@ import hashlib
 import json
 import uuid
 import re
+import unicodedata
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 from urllib.parse import quote
