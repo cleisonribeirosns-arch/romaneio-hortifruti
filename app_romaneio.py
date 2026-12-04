@@ -5715,19 +5715,24 @@ else:
                     try: dt_obj_default = datetime.strptime(data_atual_str, "%d/%m/%Y").date()
                     except Exception: dt_obj_default = datetime.now(ZoneInfo("America/Manaus")).date()
 
-                    col_e1, col_e2, col_e3, col_e4, col_e5 = st.columns(5)
+                    col_e1, col_e2, col_e3, col_e4, col_e5, col_e6 = st.columns(6)
                     with col_e1: novo_val_nota_str = st.text_input("Valor (R$)", value=str(reg_obj_atual["valor_bonificacao"]).replace(".", ","))
                     with col_e2:
                         lista_lojas_alt = ["LOJA 02 NOVA CIDADE", "LOJA 03 TERRA NOVA", "LOJA 04 MANOA", "LOJA 05 ZUMBI", "LOJA 06 OSWALDO FROTA", "LOJA 07 MOSAICO"]
                         idx_loja_alt = lista_lojas_alt.index(reg_obj_atual["loja"]) if reg_obj_atual["loja"] in lista_lojas_alt else 0
                         nova_loja_nota = st.selectbox("Loja", lista_lojas_alt, index=idx_loja_alt)
-                    with col_e3: 
-                        nova_data_input = seletor_data_unificado("Data de Entrada (Livre)", "edit_bonf_dt", dentro_de_form=True)
+                    with col_e3:
+                        tipos_bonf_edicao = ["Bonificação", "Transferência de Bonificação"]
+                        tipo_atual_edicao = str(reg_obj_atual.get("tipo_bonificacao") or "Bonificação")
+                        idx_tipo_atual_edicao = tipos_bonf_edicao.index(tipo_atual_edicao) if tipo_atual_edicao in tipos_bonf_edicao else 0
+                        novo_tipo_bonf = st.selectbox("Tipo de Bonificação", tipos_bonf_edicao, index=idx_tipo_atual_edicao)
                     with col_e4:
+                        nova_data_input = seletor_data_unificado("Data de Entrada (Livre)", "edit_bonf_dt", dentro_de_form=True)
+                    with col_e5:
                         status_atuais_lst = ["Disponível", "Parcialmente Utilizada", "Totalmente Utilizada"]
                         idx_st_atual = status_atuais_lst.index(reg_obj_atual["status"]) if reg_obj_atual["status"] in status_atuais_lst else 0
                         novo_st_nota = st.selectbox("Status", status_atuais_lst, index=idx_st_atual)
-                    with col_e5: novo_prod_nota = st.text_input("Produto Hortifrúti", value=reg_obj_atual["produto_hortifruti"])
+                    with col_e6: novo_prod_nota = st.text_input("Produto Hortifrúti", value=reg_obj_atual["produto_hortifruti"])
 
                     novo_anexo_up = st.file_uploader("Substituir / Enviar Novo Anexo (Opcional)", type=["pdf", "png", "jpg", "jpeg"])
                     col_btn_up1, col_btn_up2 = st.columns(2)
@@ -5758,13 +5763,13 @@ else:
                                 reg_id_b = int(id_reg_atual) if db_t_upd == "postgres" else id_reg_atual
                                 if novo_anexo_up:
                                     cursor_upd.execute(
-                                        "UPDATE bonificacoes SET valor_bonificacao = %s, loja = %s, data_entrada = %s, status = %s, produto_hortifruti = %s, caminho_anexo = %s, anexo_b64 = %s WHERE id = %s" if db_t_upd == "postgres" else "UPDATE bonificacoes SET valor_bonificacao = ?, loja = ?, data_entrada = ?, status = ?, produto_hortifruti = ?, caminho_anexo = ?, anexo_b64 = ? WHERE id = ?",
-                                        (val_f_edit, nova_loja_nota, nova_data_str, novo_st_nota, novo_prod_nota, path_novo_arq, b64_novo_arq, reg_id_b)
+                                        "UPDATE bonificacoes SET valor_bonificacao = %s, loja = %s, data_entrada = %s, status = %s, produto_hortifruti = %s, tipo_bonificacao = %s, caminho_anexo = %s, anexo_b64 = %s WHERE id = %s" if db_t_upd == "postgres" else "UPDATE bonificacoes SET valor_bonificacao = ?, loja = ?, data_entrada = ?, status = ?, produto_hortifruti = ?, tipo_bonificacao = ?, caminho_anexo = ?, anexo_b64 = ? WHERE id = ?",
+                                        (val_f_edit, nova_loja_nota, nova_data_str, novo_st_nota, novo_prod_nota, novo_tipo_bonf, path_novo_arq, b64_novo_arq, reg_id_b)
                                     )
                                 else:
                                     cursor_upd.execute(
-                                        "UPDATE bonificacoes SET valor_bonificacao = %s, loja = %s, data_entrada = %s, status = %s, produto_hortifruti = %s WHERE id = %s" if db_t_upd == "postgres" else "UPDATE bonificacoes SET valor_bonificacao = ?, loja = ?, data_entrada = ?, status = ?, produto_hortifruti = ? WHERE id = ?",
-                                        (val_f_edit, nova_loja_nota, nova_data_str, novo_st_nota, novo_prod_nota, reg_id_b)
+                                        "UPDATE bonificacoes SET valor_bonificacao = %s, loja = %s, data_entrada = %s, status = %s, produto_hortifruti = %s, tipo_bonificacao = %s WHERE id = %s" if db_t_upd == "postgres" else "UPDATE bonificacoes SET valor_bonificacao = ?, loja = ?, data_entrada = ?, status = ?, produto_hortifruti = ?, tipo_bonificacao = ? WHERE id = ?",
+                                        (val_f_edit, nova_loja_nota, nova_data_str, novo_st_nota, novo_prod_nota, novo_tipo_bonf, reg_id_b)
                                     )
                                 conn_up_dir.commit()
                                 st.cache_data.clear()
@@ -5802,6 +5807,11 @@ else:
                                 if _status_anterior_bonf != str(novo_st_nota or "").strip():
                                     _campos_corrigidos_bonf.append(
                                         f"• Status: {_status_anterior_bonf or '—'} → {novo_st_nota or '—'}"
+                                    )
+                                _tipo_anterior_bonf = str(reg_obj_atual.get("tipo_bonificacao") or "Bonificação").strip()
+                                if _tipo_anterior_bonf != str(novo_tipo_bonf or "").strip():
+                                    _campos_corrigidos_bonf.append(
+                                        f"• Tipo de bonificação: {_tipo_anterior_bonf} → {novo_tipo_bonf}"
                                     )
                                 if novo_anexo_up:
                                     _campos_corrigidos_bonf.append(f"• Anexo: substituído por {novo_anexo_up.name}")
