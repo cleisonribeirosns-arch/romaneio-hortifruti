@@ -2155,7 +2155,7 @@ def carregar_fornecedores_cached():
             unicos[chave] = tuple(atual)
     return sorted(unicos.values(), key=lambda f: str(f[0]).casefold())
 
-@st.cache_data(ttl=45, show_spinner=False)
+@st.cache_data(ttl=120, show_spinner=False)
 def _carregar_romaneios_e_totais_cached():
     conn, _ = get_db_connection()
     try:
@@ -2165,7 +2165,7 @@ def _carregar_romaneios_e_totais_cached():
     finally:
         conn.close()
 
-@st.cache_data(ttl=45, show_spinner=False)
+@st.cache_data(ttl=120, show_spinner=False)
 def _carregar_bonificacoes_cached():
     conn, _ = get_db_connection()
     try:
@@ -2173,7 +2173,7 @@ def _carregar_bonificacoes_cached():
     finally:
         conn.close()
 
-@st.cache_data(ttl=45, show_spinner=False)
+@st.cache_data(ttl=120, show_spinner=False)
 def _carregar_baixas_avarias_cached():
     conn, _ = get_db_connection()
     try:
@@ -2181,7 +2181,24 @@ def _carregar_baixas_avarias_cached():
     finally:
         conn.close()
 
-@st.cache_data(ttl=45, show_spinner=False)
+@st.cache_data(ttl=90, show_spinner=False)
+def _carregar_dados_baixa_operacional_cached():
+    conn, _ = get_db_connection()
+    try:
+        df_hist = pd.read_sql_query(
+            "SELECT loja_baixa, nf_b_entrada, ref_bon_transferen, valor_total_avaria FROM baixas_avarias",
+            conn,
+        )
+        df_bonf = pd.read_sql_query(
+            "SELECT id, numero_nota, valor_bonificacao, status, loja, produto_hortifruti, tipo_bonificacao FROM bonificacoes ORDER BY id DESC",
+            conn,
+        )
+        return df_hist, df_bonf
+    finally:
+        conn.close()
+
+
+@st.cache_data(ttl=120, show_spinner=False)
 def _carregar_dados_bi_cached():
     conn, _ = get_db_connection()
     try:
@@ -5900,11 +5917,7 @@ else:
             st.session_state["baixa_form_suffix"] = 0
         bx_suf = st.session_state["baixa_form_suffix"]
 
-        conn_bx_chk, db_tbx_chk = get_db_connection()
-        try:
-            df_baixar_hist = pd.read_sql_query("SELECT loja_baixa, nf_b_entrada, ref_bon_transferen, valor_total_avaria FROM baixas_avarias", conn_bx_chk)
-        finally:
-            conn_bx_chk.close()
+        df_baixar_hist, df_todas_bonf = _carregar_dados_baixa_operacional_cached()
 
         total_baixado_por_nota = {}
         total_baixado_global_por_nf = {}
@@ -5926,47 +5939,53 @@ else:
                     loja_baixa_usada = _normalizar_chave_baixa(r_bx.get("loja_baixa", ""))
                     notas_transf_ja_utilizadas.add((loja_baixa_usada, ref_transf_usada))
 
-        conn_b_all, db_tb_all = get_db_connection()
-        try:
-            df_todas_bonf = pd.read_sql_query("SELECT id, numero_nota, valor_bonificacao, status, loja, produto_hortifruti, tipo_bonificacao FROM bonificacoes ORDER BY id DESC", conn_b_all)
-            if not df_todas_bonf.empty:
-                cur_st_up = conn_b_all.cursor()
-                for _, r_b in df_todas_bonf.iterrows():
-                    num_nf_b = str(r_b["numero_nota"]).strip()
-                    tipo_b_reg = str(r_b.get("tipo_bonificacao", "Bonificação")).strip().lower()
-                    val_orig_b = float(r_b["valor_bonificacao"])
-                    
-                    if _eh_nota_transferencia_baixa(tipo_b_reg):
-                        if (_normalizar_chave_baixa(r_b.get("loja", "")), num_nf_b) in notas_transf_ja_utilizadas:
-                            novo_st_auto = "Totalmente Utilizada"
-                        else:
-                            novo_st_auto = "Disponível"
+        atualizacoes_status_bonf = []
+        if not df_todas_bonf.empty:
+            for _, r_b in df_todas_bonf.iterrows():
+                num_nf_b = str(r_b["numero_nota"]).strip()
+                tipo_b_reg = str(r_b.get("tipo_bonificacao", "Bonificação")).strip().lower()
+                val_orig_b = float(r_b["valor_bonificacao"])
+
+                if _eh_nota_transferencia_baixa(tipo_b_reg):
+                    if (_normalizar_chave_baixa(r_b.get("loja", "")), num_nf_b) in notas_transf_ja_utilizadas:
+                        novo_st_auto = "Totalmente Utilizada"
                     else:
-                        loja_nota_norm = _normalizar_chave_baixa(r_b.get("loja", ""))
-                        if loja_nota_norm == "loja2":
-                            baixado_b = total_baixado_global_por_nf.get(num_nf_b, 0.0)
-                        else:
-                            baixado_b = total_baixado_por_nota.get((loja_nota_norm, num_nf_b), 0.0)
-                        saldo_b = max(0.0, val_orig_b - baixado_b)
-                        if saldo_b <= 0:
-                            novo_st_auto = "Totalmente Utilizada"
-                        elif baixado_b > 0:
-                            novo_st_auto = "Parcialmente Utilizada"
-                        else:
-                            novo_st_auto = "Disponível"
-                            
-                    if r_b["status"] != novo_st_auto:
-                        r_b_id = int(r_b["id"]) if db_tb_all == "postgres" else r_b["id"]
-                        cur_st_up.execute(
-                            "UPDATE bonificacoes SET status = %s WHERE id = %s" if db_tb_all == "postgres" else "UPDATE bonificacoes SET status = ? WHERE id = ?",
-                            (novo_st_auto, r_b_id)
-                        )
+                        novo_st_auto = "Disponível"
+                else:
+                    loja_nota_norm = _normalizar_chave_baixa(r_b.get("loja", ""))
+                    if loja_nota_norm == "loja2":
+                        baixado_b = total_baixado_global_por_nf.get(num_nf_b, 0.0)
+                    else:
+                        baixado_b = total_baixado_por_nota.get((loja_nota_norm, num_nf_b), 0.0)
+                    saldo_b = max(0.0, val_orig_b - baixado_b)
+                    if saldo_b <= 0:
+                        novo_st_auto = "Totalmente Utilizada"
+                    elif baixado_b > 0:
+                        novo_st_auto = "Parcialmente Utilizada"
+                    else:
+                        novo_st_auto = "Disponível"
+
+                if r_b["status"] != novo_st_auto:
+                    atualizacoes_status_bonf.append((novo_st_auto, r_b["id"]))
+
+        if atualizacoes_status_bonf:
+            conn_b_all, db_tb_all = get_db_connection()
+            try:
+                cur_st_up = conn_b_all.cursor()
+                for novo_status_bonf, id_bonf in atualizacoes_status_bonf:
+                    r_b_id = int(id_bonf) if db_tb_all == "postgres" else id_bonf
+                    cur_st_up.execute(
+                        "UPDATE bonificacoes SET status = %s WHERE id = %s" if db_tb_all == "postgres" else "UPDATE bonificacoes SET status = ? WHERE id = ?",
+                        (novo_status_bonf, r_b_id),
+                    )
                 conn_b_all.commit()
-                st.cache_data.clear()
-        except Exception:
-            conn_b_all.rollback()
-        finally:
-            conn_b_all.close()
+                _carregar_dados_baixa_operacional_cached.clear()
+                _carregar_bonificacoes_cached.clear()
+                _carregar_dados_bi_cached.clear()
+            except Exception:
+                conn_b_all.rollback()
+            finally:
+                conn_b_all.close()
 
         dict_valor_orig_por_nf = {}
         if not df_todas_bonf.empty:
@@ -6089,23 +6108,35 @@ else:
             if st.session_state.get(nf_key_bx, "") not in [""] + opcoes_nf_entrada:
                 st.session_state[nf_key_bx] = ""
 
-            qtd_produtos_key = f"bx_qtd_produtos_{bx_suf}"
-            if qtd_produtos_key not in st.session_state:
-                st.session_state[qtd_produtos_key] = 1
+            chave_produtos_baixa = f"bx_produtos_sel_{bx_suf}"
             if st.session_state.pop(f"bx_limpar_produtos_apos_salvar_{bx_suf}", False):
-                for indice_limpar in range(20):
-                    st.session_state.pop(f"bx_prod_{bx_suf}_{indice_limpar}", None)
-                    st.session_state.pop(f"bx_qtd_{bx_suf}_{indice_limpar}", None)
-                    st.session_state.pop(f"bx_val_{bx_suf}_{indice_limpar}", None)
+                st.session_state.pop(chave_produtos_baixa, None)
+                st.session_state.pop(f"bx_produtos_prev_{bx_suf}", None)
+                for chave_campo in list(st.session_state.keys()):
+                    if str(chave_campo).startswith((
+                        f"bx_prod_{bx_suf}_",
+                        f"bx_qtd_{bx_suf}_",
+                        f"bx_val_{bx_suf}_",
+                    )):
+                        st.session_state.pop(chave_campo, None)
                 st.session_state.pop(f"bx_file_{bx_suf}", None)
-                st.session_state[qtd_produtos_key] = 1
-            ctl_add, ctl_hint = st.columns([1, 3], vertical_alignment="center")
-            with ctl_add:
-                if st.button("➕ Adicionar produto", key=f"bx_add_produto_{bx_suf}", disabled=st.session_state[qtd_produtos_key] >= 20):
-                    st.session_state[qtd_produtos_key] = min(20, int(st.session_state[qtd_produtos_key]) + 1)
-                    st.rerun()
-            with ctl_hint:
-                st.caption(f"Produtos nesta baixa: {st.session_state[qtd_produtos_key]} (até 20)")
+
+            produtos_selecionados_baixa = st.multiselect(
+                "Produtos Hortifrúti",
+                options=opcoes_produtos_baixa,
+                format_func=_rotulo_produto_baixa,
+                placeholder="Digite o código ou nome e selecione um ou mais produtos",
+                key=chave_produtos_baixa,
+            )
+            produtos_baixa_textos = [_valor_produto_baixa(item) for item in produtos_selecionados_baixa]
+            produtos_prev_key = f"bx_produtos_prev_{bx_suf}"
+            produtos_previos = st.session_state.get(produtos_prev_key, [])
+            for produto_removido in set(produtos_previos) - set(produtos_baixa_textos):
+                hash_removido = hashlib.sha1(produto_removido.encode("utf-8")).hexdigest()[:12]
+                st.session_state.pop(f"bx_qtd_{bx_suf}_{hash_removido}", None)
+                st.session_state.pop(f"bx_val_{bx_suf}_{hash_removido}", None)
+            st.session_state[produtos_prev_key] = produtos_baixa_textos
+            st.caption(f"Produtos selecionados para esta baixa: {len(produtos_selecionados_baixa)}")
 
             with st.form(f"form_registro_baixa_modelo_{bx_suf}", clear_on_submit=False):
                 ref_bon_transf = st.selectbox(
@@ -6122,34 +6153,24 @@ else:
                 )
 
                 produtos_baixa = []
-                for indice_produto in range(int(st.session_state[qtd_produtos_key])):
-                    st.markdown(f"**Produto {indice_produto + 1}**")
-                    col_produto, col_qtd, col_valor = st.columns([2, 1, 1])
-                    with col_produto:
-                        chave_produto_baixa = f"bx_prod_{bx_suf}_{indice_produto}"
-                        if st.session_state.get(chave_produto_baixa) not in [None] + opcoes_produtos_baixa:
-                            st.session_state[chave_produto_baixa] = None
-                        produto_selecionado = st.selectbox(
-                            "Produto Hortifrúti",
-                            options=[None] + opcoes_produtos_baixa,
-                            format_func=_rotulo_produto_baixa,
-                            key=chave_produto_baixa,
-                            placeholder="Digite o código ou nome para localizar",
-                        )
-                        produto = _valor_produto_baixa(produto_selecionado)
+                for indice_produto, produto_selecionado in enumerate(produtos_selecionados_baixa):
+                    produto = _valor_produto_baixa(produto_selecionado)
+                    chave_produto_hash = hashlib.sha1(produto.encode("utf-8")).hexdigest()[:12]
+                    st.markdown(f"**Produto {indice_produto + 1}: {_rotulo_produto_baixa(produto_selecionado)}**")
+                    col_qtd, col_valor = st.columns(2)
                     with col_qtd:
                         quantidade = st.text_input(
                             "Qtd (kg/cx)",
                             value="",
                             placeholder="",
-                            key=f"bx_qtd_{bx_suf}_{indice_produto}",
+                            key=f"bx_qtd_{bx_suf}_{chave_produto_hash}",
                         )
                     with col_valor:
                         valor = st.text_input(
                             "Valor Total Avaria (R$)",
                             value="",
                             placeholder="",
-                            key=f"bx_val_{bx_suf}_{indice_produto}",
+                            key=f"bx_val_{bx_suf}_{chave_produto_hash}",
                         )
                     produtos_baixa.append((produto, quantidade, valor))
 
