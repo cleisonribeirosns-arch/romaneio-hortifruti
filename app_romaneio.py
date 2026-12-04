@@ -1856,15 +1856,15 @@ def _rotulo_nova_bonificacao(tipo):
     return "NOVA BONIFICAÇÃO CADASTRADA"
 
 
-def _enviar_fluxo_teste_chat(tipo, referencia, mensagens):
+def _enviar_fluxo_teste_chat(tipo, referencia, mensagens, destino="teste"):
     thread_key = _thread_key_google_chat(tipo, referencia)
+    enviar_teste = enviar_notificacao_google_chat if destino == "oficial" else enviar_notificacao_google_chat_webhook_teste
     for indice, mensagem in enumerate(mensagens, start=1):
-        # Webhooks do Google Chat compartilham o limite de 1 envio por segundo no espaço.
-        # Aguarda entre as chamadas para evitar falhas por excesso de requisições.
+        # Mantém intervalo entre envios para não exceder a cota de mensagens.
         time_module.sleep(1.1)
         mensagem_teste = f"🧪 *TESTE DO HORTICONTROL — NÃO É UM REGISTRO REAL*\n{mensagem}"
-        if not enviar_notificacao_google_chat_webhook_teste(mensagem_teste, thread_key=thread_key):
-            print(f"GOOGLE CHAT TESTE: falha no fluxo {tipo}, mensagem {indice}/{len(mensagens)}.")
+        if not enviar_teste(mensagem_teste, thread_key=thread_key):
+            print(f"GOOGLE CHAT TESTE: falha no fluxo {tipo}, mensagem {indice}/{len(mensagens)}, destino={destino}.")
             return False, indice - 1, len(mensagens), thread_key
     return True, len(mensagens), len(mensagens), thread_key
 
@@ -4088,7 +4088,7 @@ else:
                         st.success("Espaço oficial criado. A conta OAuth usada na chamada foi adicionada como membro.")
                         st.write(f"Nome: {_espaco_chat_criado.get('displayName', _nome_espaco_oficial.strip())}")
                         st.code(_espaco_chat_criado["name"], language="text")
-                        st.caption("As operações reais enviam notificações para o espaço oficial spaces/AAQAjBnIvQE. As simulações marcadas como TESTE continuam no espaço de teste.")
+                        st.caption("As operações reais enviam notificações para spaces/AAQAjBnIvQE. Para simular sem gravar dados, escolha abaixo o espaço de teste ou o oficial.")
                     else:
                         st.error(f"Não foi possível criar o espaço: {_erro_criacao_chat}")
 
@@ -4107,9 +4107,16 @@ else:
             if _loja_teste_key not in st.session_state:
                 st.session_state[_loja_teste_key] = loja_atual_usuario if loja_atual_usuario in _lojas_teste_operacional else _lojas_teste_operacional[0]
 
-            _col_loja_teste, _col_novo_roteiro = st.columns([3, 1], vertical_alignment="bottom")
+            _col_loja_teste, _col_destino_teste, _col_novo_roteiro = st.columns([2, 2, 1], vertical_alignment="bottom")
             with _col_loja_teste:
                 _loja_teste_operacional = st.selectbox("Loja usada nas mensagens simuladas", _lojas_teste_operacional, key=_loja_teste_key)
+            with _col_destino_teste:
+                _destino_teste_label = st.selectbox(
+                    "Destino das mensagens de simulação",
+                    ["Espaço de teste (padrão)", "Espaço oficial"],
+                    key="destino_simulacao_chat",
+                )
+                _destino_teste_chat = "oficial" if _destino_teste_label == "Espaço oficial" else "teste"
             with _col_novo_roteiro:
                 if st.button("♻️ Novo roteiro", key="btn_novo_roteiro_teste_operacional", use_container_width=True):
                     st.session_state["_id_roteiro_teste_operacional"] = datetime.now(ZoneInfo("America/Manaus")).strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6].upper()
@@ -4125,7 +4132,7 @@ else:
             def _botao_etapa_teste_chat(rotulo, tipo_thread, referencia_thread, mensagem, chave_botao):
                 if st.button(rotulo, key=chave_botao, use_container_width=True):
                     with spinner_supernova("Enviando etapa de teste ao Google Chat..."):
-                        _ok_etapa, _enviadas_etapa, _total_etapa, _thread_etapa = _enviar_fluxo_teste_chat(tipo_thread, referencia_thread, [mensagem])
+                        _ok_etapa, _enviadas_etapa, _total_etapa, _thread_etapa = _enviar_fluxo_teste_chat(tipo_thread, referencia_thread, [mensagem], destino=_destino_teste_chat)
                     if _ok_etapa:
                         st.success(f"Etapa enviada ({_enviadas_etapa}/{_total_etapa}). Confira o tópico: {_thread_etapa}")
                     else:
