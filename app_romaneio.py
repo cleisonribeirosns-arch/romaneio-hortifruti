@@ -2090,12 +2090,23 @@ def carregar_produtos_cached():
             unicos[chave] = (cod, bar, nome, un)
         else:
             atual = list(unicos[chave])
-            # Mantém a descrição do Excel quando disponível e completa códigos/unidade.
-            for i in (0, 1, 3):
-                if not atual[i] and p[i]:
-                    atual[i] = p[i]
-            if nome and (not atual[2] or str(atual[2]).isdigit()):
-                atual[2] = nome
+            # Substitui linhas-placeholder da planilha quando houver um cadastro
+            # completo com o mesmo código interno (ex.: CORRIJA-ME -> MAMAO KG).
+            nome_atual_norm = _normalizar_cabecalho_excel(atual[2])
+            nome_novo_norm = _normalizar_cabecalho_excel(nome)
+            nome_atual_placeholder = nome_atual_norm in {"corrija me", "corrigir me"}
+            nome_novo_valido = bool(nome_novo_norm) and nome_novo_norm not in {"corrija me", "corrigir me"}
+            if nome_atual_placeholder and nome_novo_valido:
+                for i in (1, 2, 3):
+                    if p[i]:
+                        atual[i] = p[i]
+            else:
+                # Mantém a descrição válida do Excel e completa campos ausentes.
+                for i in (0, 1, 3):
+                    if not atual[i] and p[i]:
+                        atual[i] = p[i]
+                if nome and (not atual[2] or str(atual[2]).isdigit()):
+                    atual[2] = nome
             unicos[chave] = tuple(atual)
     return sorted(unicos.values(), key=lambda p: str(p[2]).casefold())
 
