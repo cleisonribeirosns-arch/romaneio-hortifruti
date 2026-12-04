@@ -853,7 +853,7 @@ def _garantir_schema_postgres(conn):
         data_entrada VARCHAR(50) NOT NULL,
         valor_bonificacao REAL NOT NULL,
         status VARCHAR(100) NOT NULL,
-        produto_hortifruti VARCHAR(255) NOT NULL,
+        produto_hortifruti TEXT NOT NULL,
         caminho_anexo TEXT,
         tipo_bonificacao VARCHAR(100) DEFAULT 'Bonificação',
         anexo_b64 TEXT
@@ -904,6 +904,7 @@ def _garantir_schema_postgres(conn):
     """)
     for alt_sql2 in [
         "ALTER TABLE bonificacoes ADD COLUMN IF NOT EXISTS anexo_b64 TEXT",
+        "ALTER TABLE bonificacoes ALTER COLUMN produto_hortifruti TYPE TEXT",
         "ALTER TABLE romaneios ADD COLUMN IF NOT EXISTS foto_b64 TEXT",
         "ALTER TABLE baixas_avarias ADD COLUMN IF NOT EXISTS nf_baixa_b64 TEXT",
         "ALTER TABLE troca_avarias ADD COLUMN IF NOT EXISTS codigo_fornecedor VARCHAR(255)",
@@ -2492,7 +2493,7 @@ def init_db():
                 data_entrada VARCHAR(50) NOT NULL,
                 valor_bonificacao REAL NOT NULL,
                 status VARCHAR(100) NOT NULL,
-                produto_hortifruti VARCHAR(255) NOT NULL,
+                produto_hortifruti TEXT NOT NULL,
                 caminho_anexo TEXT,
                 tipo_bonificacao VARCHAR(100) DEFAULT 'Bonificação',
                 anexo_b64 TEXT
@@ -2540,6 +2541,7 @@ def init_db():
             """)
             try:
                 cursor.execute("ALTER TABLE bonificacoes ADD COLUMN IF NOT EXISTS anexo_b64 TEXT")
+                cursor.execute("ALTER TABLE bonificacoes ALTER COLUMN produto_hortifruti TYPE TEXT")
                 cursor.execute("ALTER TABLE romaneios ADD COLUMN IF NOT EXISTS foto_b64 TEXT")
                 cursor.execute("ALTER TABLE baixas_avarias ADD COLUMN IF NOT EXISTS nf_baixa_b64 TEXT")
             except Exception:
@@ -5523,7 +5525,12 @@ else:
                     valor_bonf_str = st.text_input("Valor da Bonificação (R$)", placeholder="", key=f"bonf_val_{bf_suf}")
                     tipo_bonf_sel = st.selectbox("Tipo de Bonificação", ["", "Bonificação", "Transferência de Bonificação"], index=0, placeholder="", key=f"tipo_bonf_input_sel_{bf_suf}")
                 with col_b3:
-                    prod_bonf = st.selectbox("Produto Hortifrúti", options=[""] + lista_opcoes_prod, index=0, placeholder="", key=f"bonf_prod_{bf_suf}")
+                    prod_bonf = st.multiselect(
+                        "Produtos Hortifrúti",
+                        options=lista_opcoes_prod,
+                        placeholder="Selecione um ou mais produtos",
+                        key=f"bonf_prod_{bf_suf}",
+                    )
                     anexo_bonf = st.file_uploader("Anexar NF (PDF ou Imagem)", type=["pdf", "png", "jpg", "jpeg"], key=f"bonf_anx_{bf_suf}")
 
                 col_dt1, col_dt2, col_dt3 = st.columns([1.5, 1.5, 1.5])
@@ -5545,7 +5552,7 @@ else:
                             erro_valor_bonf = True
 
                     if not num_nota_bonf.strip() or not loja_bonf or not prod_bonf or not status_bonf or not tipo_bonf_sel or not data_entrada_manual:
-                        st.error("Preencha os campos obrigatórios. O anexo continua opcional.")
+                        st.error("Preencha os campos obrigatórios. Selecione pelo menos um produto; o anexo continua opcional.")
                     elif erro_valor_bonf:
                         st.error("Informe um valor de bonificação válido.")
                     elif valor_bonf_val is None:
@@ -5553,6 +5560,7 @@ else:
                     elif valor_bonf_val <= 0:
                         st.error("O valor da bonificação deve ser maior que zero.")
                     else:
+                        produtos_bonf_texto = "; ".join(prod_bonf)
                         with spinner_supernova("Salvando bonificação e blindando anexo..."):
 
                             path_anexo_bonf = ""
@@ -5571,7 +5579,7 @@ else:
                                 cursor_b = conn_b.cursor()
                                 cursor_b.execute(
                                     "INSERT INTO bonificacoes (numero_nota, loja, data_entrada, valor_bonificacao, status, produto_hortifruti, caminho_anexo, tipo_bonificacao, anexo_b64) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)" if db_tb == "postgres" else "INSERT INTO bonificacoes (numero_nota, loja, data_entrada, valor_bonificacao, status, produto_hortifruti, caminho_anexo, tipo_bonificacao, anexo_b64) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                                    (num_nota_bonf.strip(), loja_bonf, dt_entrada_str, float(valor_bonf_val), status_bonf, prod_bonf, path_anexo_bonf, tipo_bonf_sel, b64_anexo_str)
+                                    (num_nota_bonf.strip(), loja_bonf, dt_entrada_str, float(valor_bonf_val), status_bonf, produtos_bonf_texto, path_anexo_bonf, tipo_bonf_sel, b64_anexo_str)
                                 )
                                 conn_b.commit()
                                 st.cache_data.clear()
@@ -5588,7 +5596,7 @@ else:
                                     f"Nota fiscal: {num_nota_bonf.strip()}\n"
                                     f"Tipo: {tipo_bonf_sel}\n"
                                     f"Loja: {loja_bonf}\n"
-                                    f"Produto: {prod_bonf}\n"
+                                    f"Produtos: {produtos_bonf_texto}\n"
                                     f"Valor: R$ {fmt_ptbr(valor_bonf_val, 2)}\n"
                                     f"Status: {status_bonf}\n"
                                     f"Data de entrada: {dt_entrada_str}"
