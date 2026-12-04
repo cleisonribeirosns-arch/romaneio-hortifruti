@@ -5503,11 +5503,24 @@ else:
 
                 dt_entrada_str = f"{data_entrada_manual.strftime('%d/%m/%Y')} {hora_auto}" if data_entrada_manual else ""
                 if st.form_submit_button("✅ Salvar Bonificação", type="primary"):
-                    if not num_nota_bonf.strip() or not loja_bonf or not prod_bonf or not status_bonf or not tipo_bonf_sel:
-                        st.error("Preencha todos os campos obrigatórios, incluindo o Tipo de Bonificação.")
+                    valor_bonf_val = None
+                    erro_valor_bonf = False
+                    if str(valor_bonf_str or "").strip():
+                        try:
+                            valor_bonf_val = parse_float_ptbr(valor_bonf_str)
+                        except Exception:
+                            erro_valor_bonf = True
+
+                    if not num_nota_bonf.strip() or not loja_bonf or not prod_bonf or not status_bonf or not tipo_bonf_sel or not data_entrada_manual:
+                        st.error("Preencha os campos obrigatórios. O anexo continua opcional.")
+                    elif erro_valor_bonf:
+                        st.error("Informe um valor de bonificação válido.")
+                    elif valor_bonf_val is None:
+                        st.error("O valor da bonificação é obrigatório.")
+                    elif valor_bonf_val <= 0:
+                        st.error("O valor da bonificação deve ser maior que zero.")
                     else:
                         with spinner_supernova("Salvando bonificação e blindando anexo..."):
-                            valor_bonf_val = parse_float_ptbr(valor_bonf_str)
 
                             path_anexo_bonf = ""
                             b64_anexo_str = ""
