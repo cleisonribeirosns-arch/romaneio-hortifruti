@@ -5561,6 +5561,7 @@ else:
                         st.error("O valor da bonificação deve ser maior que zero.")
                     else:
                         produtos_bonf_texto = "; ".join(prod_bonf)
+                        produtos_bonf_chat = "\n".join(f"• {produto}" for produto in prod_bonf)
                         with spinner_supernova("Salvando bonificação e blindando anexo..."):
 
                             path_anexo_bonf = ""
@@ -5596,7 +5597,7 @@ else:
                                     f"Nota fiscal: {num_nota_bonf.strip()}\n"
                                     f"Tipo: {tipo_bonf_sel}\n"
                                     f"Loja: {loja_bonf}\n"
-                                    f"Produtos: {produtos_bonf_texto}\n"
+                                    f"Produtos:\n{produtos_bonf_chat}\n"
                                     f"Valor: R$ {fmt_ptbr(valor_bonf_val, 2)}\n"
                                     f"Status: {status_bonf}\n"
                                     f"Data de entrada: {dt_entrada_str}"
