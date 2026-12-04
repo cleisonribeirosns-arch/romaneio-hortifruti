@@ -5787,7 +5787,13 @@ else:
         def _normalizar_chave_baixa(valor):
             texto = unicodedata.normalize("NFKD", str(valor or ""))
             texto = "".join(caractere for caractere in texto if not unicodedata.combining(caractere))
-            return re.sub(r"[^a-z0-9]+", "", texto.casefold())
+            texto = re.sub(r"[^a-z0-9]+", "", texto.casefold())
+            # Unifica cadastros antigos como "Loja 2", "Loja 02" e o nome
+            # completo da unidade, evitando que notas sumam por variação do nome.
+            loja_match = re.search(r"loja0*(\d+)", texto)
+            if loja_match:
+                return f"loja{int(loja_match.group(1))}"
+            return texto
 
         def _eh_nota_transferencia_baixa(tipo):
             return "transferencia" in _normalizar_chave_baixa(tipo)
@@ -5873,6 +5879,7 @@ else:
                 loja_reg = str(r_bonf.get("loja", ""))
                 
                 item_dict = {
+                    "id": r_bonf["id"],
                     "nf_entrada": num_nf_ent,
                     "loja": loja_reg,
                     "produto": r_bonf.get("produto_hortifruti", "N/A"),
@@ -6127,10 +6134,10 @@ else:
                                     else:
                                         st_auto_l2 = "Parcialmente Utilizada"
 
-                                    if nf_b_entrada_sel:
+                                    if nf_b_entrada_sel and nota_selecionada_dict.get("id") is not None:
                                         cursor_ins.execute(
-                                            "UPDATE bonificacoes SET status = %s WHERE TRIM(numero_nota) = TRIM(%s) AND UPPER(TRIM(loja)) = UPPER(TRIM(%s))" if db_tins == "postgres" else "UPDATE bonificacoes SET status = ? WHERE TRIM(numero_nota) = TRIM(?) AND UPPER(TRIM(loja)) = UPPER(TRIM(?))",
-                                            (st_auto_l2, str(nf_b_entrada_sel).strip(), lojas_baixa_sel)
+                                            "UPDATE bonificacoes SET status = %s WHERE id = %s" if db_tins == "postgres" else "UPDATE bonificacoes SET status = ? WHERE id = ?",
+                                            (st_auto_l2, nota_selecionada_dict["id"])
                                         )
 
                                     _transferencia_bonificacao_atualizada = False
