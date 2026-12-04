@@ -5809,12 +5809,18 @@ else:
             conn_bx_chk.close()
 
         total_baixado_por_nota = {}
+        total_baixado_global_por_nf = {}
         notas_transf_ja_utilizadas = set()
         if not df_baixar_hist.empty:
             totais_por_nf = df_baixar_hist.groupby(["loja_baixa", "nf_b_entrada"])["valor_total_avaria"].sum()
             for (loja_nf, nf_e), val_bx in totais_por_nf.items():
                 chave_nf_loja = (_normalizar_chave_baixa(loja_nf), str(nf_e).strip())
                 total_baixado_por_nota[chave_nf_loja] = float(val_bx)
+            totais_globais_por_nf = df_baixar_hist.groupby("nf_b_entrada")["valor_total_avaria"].sum()
+            total_baixado_global_por_nf = {
+                str(nf_e).strip(): float(valor_baixado)
+                for nf_e, valor_baixado in totais_globais_por_nf.items()
+            }
             
             for _, r_bx in df_baixar_hist.iterrows():
                 ref_transf_usada = str(r_bx["ref_bon_transferen"]).strip()
@@ -5838,7 +5844,11 @@ else:
                         else:
                             novo_st_auto = "Disponível"
                     else:
-                        baixado_b = total_baixado_por_nota.get((_normalizar_chave_baixa(r_b.get("loja", "")), num_nf_b), 0.0)
+                        loja_nota_norm = _normalizar_chave_baixa(r_b.get("loja", ""))
+                        if loja_nota_norm == "loja2":
+                            baixado_b = total_baixado_global_por_nf.get(num_nf_b, 0.0)
+                        else:
+                            baixado_b = total_baixado_por_nota.get((loja_nota_norm, num_nf_b), 0.0)
                         saldo_b = max(0.0, val_orig_b - baixado_b)
                         if saldo_b <= 0:
                             novo_st_auto = "Totalmente Utilizada"
@@ -5891,7 +5901,11 @@ else:
                         item_dict["saldo_restante"] = val_original
                         notas_transf_ativa.append(item_dict)
                 else:
-                    ja_baixado = total_baixado_por_nota.get((_normalizar_chave_baixa(loja_reg), num_nf_ent), 0.0)
+                    loja_nota_norm = _normalizar_chave_baixa(loja_reg)
+                    if loja_nota_norm == "loja2":
+                        ja_baixado = total_baixado_global_por_nf.get(num_nf_ent, 0.0)
+                    else:
+                        ja_baixado = total_baixado_por_nota.get((loja_nota_norm, num_nf_ent), 0.0)
                     saldo_restante_nota = max(0.0, val_original - ja_baixado)
                     
                     if saldo_restante_nota > 0:
@@ -5947,7 +5961,10 @@ else:
             opcoes_nf_entrada = list(dict.fromkeys(
                 str(item["nf_entrada"]).strip()
                 for item in notas_com_saldo_todas_lojas
-                if _normalizar_chave_baixa(item.get("loja", "")) == loja_baixa_norm
+                if (
+                    _normalizar_chave_baixa(item.get("loja", "")) == "loja2"
+                    or _normalizar_chave_baixa(item.get("loja", "")) == loja_baixa_norm
+                )
                 and str(item.get("nf_entrada", "")).strip()
             ))
             ref_key_bx = f"bx_ref_transf_sel_{bx_suf}"
@@ -6073,13 +6090,16 @@ else:
                             nota_selecionada_dict = next(
                                 (item for item in todas_as_notas_com_saldo
                                  if str(item["nf_entrada"]).strip() == nf_b_entrada_sel
-                                 and _normalizar_chave_baixa(item.get("loja", "")) == loja_baixa_norm),
+                                 and (
+                                     _normalizar_chave_baixa(item.get("loja", "")) == "loja2"
+                                     or _normalizar_chave_baixa(item.get("loja", "")) == loja_baixa_norm
+                                 )),
                                 None,
                             )
                             if not nf_b_entrada_sel:
                                 nota_selecionada_dict = {"saldo_restante": 0.0, "sem_vinculo": True}
                             if nf_b_entrada_sel and not nota_selecionada_dict:
-                                st.error("Nota de entrada inválida para a loja selecionada.")
+                                st.error("Nota de entrada indisponível para a loja selecionada.")
                             elif nota_selecionada_dict and not nota_selecionada_dict.get("sem_vinculo") and round(valor_total_baixa, 2) > round(float(nota_selecionada_dict["saldo_restante"]), 2):
                                 st.error("❌ O valor total dos produtos ultrapassa o saldo restante da nota!")
                             else:
