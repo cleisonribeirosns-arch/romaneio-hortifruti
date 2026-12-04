@@ -52,6 +52,16 @@ const status=root.querySelector('.scanner-status');
 let stream=null, controls=null, active=false, completed=false;
 const zxingReady=import('https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/+esm');
 function stopReader(){active=false;if(controls){controls.stop();controls=null}if(stream){stream.getTracks().forEach(track=>track.stop());stream=null}video.pause();video.srcObject=null;root.classList.remove('active');start.hidden=false;start.disabled=false;stop.hidden=true;}
+function explicarFalhaCamera(e){
+  const nome=e&&e.name?e.name:'';
+  if(!window.isSecureContext)return 'A página não está em contexto HTTPS seguro. Abra o app pelo endereço HTTPS.';
+  if(nome==='NotAllowedError'||nome==='SecurityError')return 'Permissão da câmera negada pelo navegador interno. Habilite Câmera/Vídeo nas configurações do WebIntoApp e nas permissões do Android.';
+  if(nome==='NotFoundError'||nome==='DevicesNotFoundError')return 'Nenhuma câmera foi encontrada neste aparelho.';
+  if(nome==='NotReadableError'||nome==='TrackStartError')return 'A câmera está ocupada por outro aplicativo ou bloqueada pelo sistema. Feche outros apps que usam a câmera e tente novamente.';
+  if(nome==='OverconstrainedError')return 'A câmera do aparelho não aceitou a resolução solicitada. Tente novamente ou use o leitor em outro navegador.';
+  if(nome==='TypeError')return 'A WebView não disponibilizou a API de câmera; confirme se o WebIntoApp permite acesso à câmera.';
+  return (e&&e.message?e.message:String(e));
+}
 start.onclick=async()=>{
   start.disabled=true;
   status.textContent='Solicitando acesso à câmera...';
@@ -69,7 +79,7 @@ start.onclick=async()=>{
       if(result&&!completed){completed=true;const code=result.getText();status.textContent='Código lido: '+code;setTriggerValue('scanned',code);if(readerControls)readerControls.stop();stopReader();}
     });
     if(active)status.textContent='Aponte a câmera para o código de barras e aguarde a leitura.';
-  }catch(e){status.textContent='Falha na leitura: '+(e&&e.message?e.message:String(e));stopReader();}
+  }catch(e){status.textContent='Falha na leitura: '+explicarFalhaCamera(e);stopReader();}
 };
 stop.onclick=()=>{status.textContent='Leitura pausada.';stopReader();};
 return()=>{stopReader();};
