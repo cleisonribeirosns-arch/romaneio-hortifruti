@@ -2301,8 +2301,9 @@ def seletor_data_unificado(label_titulo, key_prefix, dentro_de_form=False):
     except Exception:
         return None
 
+@st.cache_resource(show_spinner=False)
 def garantir_tabela_configuracoes_dispositivo():
-    """Cria a tabela de preferências visuais vinculadas ao navegador/aparelho."""
+    """Cria uma vez por processo a tabela de preferências visuais do navegador."""
     conn, db_type = get_db_connection()
     try:
         cur = conn.cursor()
@@ -2325,9 +2326,9 @@ def garantir_tabela_configuracoes_dispositivo():
                 )
             """)
         conn.commit()
-        st.cache_data.clear()
     finally:
         conn.close()
+    return True
 
 
 @st.cache_data(ttl=120, show_spinner=False)
@@ -2383,6 +2384,7 @@ def salvar_configuracoes_dispositivo(device_id, fonte_cor, fonte_tamanho):
         conn.close()
 
 
+@st.cache_resource(show_spinner=False)
 def init_db():
     conn, db_type = get_db_connection()
     try:
@@ -2749,16 +2751,36 @@ def init_db():
         raise e
     finally:
         conn.close()
+    return True
 
 def manter_sessao_ativa_periodica():
+    """Faz ping leve no banco sem espelhar tabelas durante a navegação."""
     agora_ts = time_module.time()
     ultimo_ping = st.session_state.get("ultimo_keep_alive_ts", 0.0)
-    if agora_ts - ultimo_ping >= 240:
-        st.session_state["ultimo_keep_alive_ts"] = agora_ts
-        try:
-            executar_keep_alive_banco()
-        except Exception:
-            pass
+    if agora_ts - ultimo_ping < 240:
+        return
+
+    st.session_state["ultimo_keep_alive_ts"] = agora_ts
+    neon_url, _ = _obter_urls_postgres()
+    if not neon_url:
+        return
+
+    conn = None
+    try:
+        # O endpoint ?ping=1 mantém o processo completo de sync/espelhamento.
+        # Aqui basta manter o banco principal aquecido sem atrasar o usuário.
+        conn = _conectar_pg_direto(neon_url, timeout=3, tentativas=1)
+        cur = conn.cursor()
+        cur.execute("SELECT 1")
+        cur.fetchone()
+    except Exception:
+        pass
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 if not st.session_state.get("_schema_inicializado"):
     init_db()
