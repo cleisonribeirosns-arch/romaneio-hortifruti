@@ -1702,64 +1702,99 @@ def enviar_anexo_google_drive(nome_arquivo, dados_arquivo, tipo_mime=None):
         return None, f"Falha ao enviar anexo ao Google Drive ({type(erro_drive).__name__})."
 
 
-def enviar_notificacao_google_chat(mensagem, thread_key=None):
-    """Envia uma mensagem ao espaço do Google Chat e registra o resultado nos Logs."""
+def enviar_notificacao_google_chat_webhook_teste(mensagem, thread_key=None):
+    """Mantém as simulações no webhook do espaço de teste."""
     try:
-        webhook_url = st.secrets["google_chat"]["webhook_url"]
-
-        if not webhook_url:
-            print("GOOGLE CHAT ERRO: webhook_url está vazio nos Secrets.")
-            return False
-
-        webhook_url = str(webhook_url).strip()
+        webhook_url = str(st.secrets["google_chat"]["webhook_url"]).strip()
         if not webhook_url.startswith("https://chat.googleapis.com/"):
-            print("GOOGLE CHAT ERRO: endereço do webhook inválido. Verifique os Secrets.")
+            print("GOOGLE CHAT TESTE: endereço do webhook inválido.")
             return False
-
         if thread_key:
-            _thread_key_url = quote(str(thread_key).strip(), safe="")
-            webhook_url += ("&" if "?" in webhook_url else "?") + "threadKey=" + _thread_key_url + "&messageReplyOption=REPLY_MESSAGE_OR_FAIL"
-        _chat_payload = {"text": str(mensagem)}
+            thread_key_url = quote(str(thread_key).strip(), safe="")
+            webhook_url += ("&" if "?" in webhook_url else "?") + "threadKey=" + thread_key_url + "&messageReplyOption=REPLY_MESSAGE_OR_FAIL"
+        payload_chat = {"text": str(mensagem)}
         if thread_key:
-            _chat_payload["thread"] = {"threadKey": str(thread_key).strip()}
-        payload = json.dumps(_chat_payload, ensure_ascii=False).encode("utf-8")
-
+            payload_chat["thread"] = {"threadKey": str(thread_key).strip()}
         requisicao = Request(
             webhook_url,
-            data=payload,
+            data=json.dumps(payload_chat, ensure_ascii=False).encode("utf-8"),
             headers={"Content-Type": "application/json; charset=UTF-8"},
-            method="POST"
+            method="POST",
         )
-
-        print("GOOGLE CHAT: iniciando envio da notificação...")
         with urlopen(requisicao, timeout=20) as resposta:
-            status = resposta.status
-            if 200 <= status < 300:
-                print(f"GOOGLE CHAT SUCESSO: mensagem aceita. HTTP {status}.")
-                return True
-
-            print(f"GOOGLE CHAT ERRO: resposta HTTP {status}.")
-            return False
-
-    except KeyError as erro:
-        print(f"GOOGLE CHAT ERRO: configuração ausente nos Secrets ({erro}).")
+            return 200 <= resposta.status < 300
+    except Exception as erro:
+        print(f"GOOGLE CHAT TESTE ERRO: {type(erro).__name__}: {erro}")
         return False
+
+
+def enviar_notificacao_google_chat(mensagem, thread_key=None):
+    """Envia uma mensagem pela API OAuth ao espaço oficial do HortiControl."""
+    try:
+        cfg = st.secrets.get("google_chat_api", {})
+    except Exception:
+        cfg = {}
+    client_id = str(cfg.get("client_id", "")).strip()
+    client_secret = str(cfg.get("client_secret", "")).strip()
+    refresh_token = str(cfg.get("refresh_token", "")).strip()
+    space_name = str(cfg.get("space_id", "spaces/AAQAjBnIvQE")).strip() or "spaces/AAQAjBnIvQE"
+    if not all((client_id, client_secret, refresh_token)):
+        print("GOOGLE CHAT API: credenciais ausentes em [google_chat_api].")
+        return False
+    if not re.fullmatch(r"spaces/[A-Za-z0-9_-]+", space_name):
+        print("GOOGLE CHAT API: space_id inválido em [google_chat_api].")
+        return False
+
+    try:
+        from google.auth.transport.requests import Request as GoogleAuthRequest
+        from google.oauth2.credentials import Credentials
+
+        credenciais = Credentials(
+            token=None,
+            refresh_token=refresh_token,
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id=client_id,
+            client_secret=client_secret,
+            scopes=["https://www.googleapis.com/auth/chat.messages.create"],
+        )
+        credenciais.refresh(GoogleAuthRequest())
+
+        endpoint = f"https://chat.googleapis.com/v1/{space_name}/messages"
+        if thread_key:
+            endpoint += "?messageReplyOption=REPLY_MESSAGE_OR_FAIL"
+        payload_chat = {"text": str(mensagem)}
+        if thread_key:
+            payload_chat["thread"] = {"threadKey": str(thread_key).strip()}
+        requisicao = Request(
+            endpoint,
+            data=json.dumps(payload_chat, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {credenciais.token}",
+                "Content-Type": "application/json; charset=UTF-8",
+            },
+            method="POST",
+        )
+        with urlopen(requisicao, timeout=30) as resposta:
+            if 200 <= resposta.status < 300:
+                print(f"GOOGLE CHAT API: mensagem enviada ao espaço oficial. HTTP {resposta.status}.")
+                return True
+            print(f"GOOGLE CHAT API: resposta HTTP {resposta.status}.")
+            return False
     except HTTPError as erro:
-        # Não registrar a URL do webhook para evitar expor a chave/token nos Logs.
         try:
             detalhe = erro.read().decode("utf-8", errors="replace")
         except Exception:
             detalhe = "Não foi possível ler o detalhe da resposta."
-        print(f"GOOGLE CHAT ERRO HTTP: código {erro.code}. Detalhe: {detalhe[:1000]}")
+        print(f"GOOGLE CHAT API ERRO HTTP: código {erro.code}. Detalhe: {detalhe[:1000]}")
         return False
     except URLError as erro:
-        print(f"GOOGLE CHAT ERRO DE CONEXÃO: {erro.reason}")
+        print(f"GOOGLE CHAT API ERRO DE CONEXÃO: {erro.reason}")
         return False
     except TimeoutError:
-        print("GOOGLE CHAT ERRO: tempo limite de conexão excedido.")
+        print("GOOGLE CHAT API: tempo limite de conexão excedido.")
         return False
     except Exception as erro:
-        print(f"GOOGLE CHAT ERRO INESPERADO: {type(erro).__name__}: {erro}")
+        print(f"GOOGLE CHAT API ERRO INESPERADO: {type(erro).__name__}: {erro}")
         return False
 
 def criar_espaco_google_chat_api(nome_espaco, request_id):
@@ -1828,7 +1863,7 @@ def _enviar_fluxo_teste_chat(tipo, referencia, mensagens):
         # Aguarda entre as chamadas para evitar falhas por excesso de requisições.
         time_module.sleep(1.1)
         mensagem_teste = f"🧪 *TESTE DO HORTICONTROL — NÃO É UM REGISTRO REAL*\n{mensagem}"
-        if not enviar_notificacao_google_chat(mensagem_teste, thread_key=thread_key):
+        if not enviar_notificacao_google_chat_webhook_teste(mensagem_teste, thread_key=thread_key):
             print(f"GOOGLE CHAT TESTE: falha no fluxo {tipo}, mensagem {indice}/{len(mensagens)}.")
             return False, indice - 1, len(mensagens), thread_key
     return True, len(mensagens), len(mensagens), thread_key
@@ -4567,10 +4602,17 @@ else:
                         _foto_operacao_t.getvalue(),
                         getattr(_foto_operacao_t, "type", None),
                     )
+                    _link_pdf_troca_drive, _erro_pdf_troca_drive = enviar_anexo_google_drive(
+                        f"Termo_Troca_Avaria_{_dados['numero']}.pdf",
+                        st.session_state["ultimo_pdf_troca_bytes"],
+                        "application/pdf",
+                    )
                     _itmsg="\n".join([f"• {it['descricao']} | cód. {it['codigo'] or 'N/A'} | {it['quantidade']:g} {it['unidade']}" for it in st.session_state["troca_itens_digitais"]])
                     _msg=("🔄 NOVA TROCA POR AVARIA REGISTRADA\n"+f"Controle: {_dados['numero']}\nData: {_dados['data']}\nLoja: {_dados['setor']}\nFornecedor: {_forn} (cód. {_cod_f or 'N/A'})\nResponsável: {user_info['nome']}\nStatus: Troca pendente\nItens:\n"+_itmsg)
                     if _link_foto_troca_drive:
                         _msg += f"\n\n📎 Foto da operação no Drive: {_link_foto_troca_drive}"
+                    if _link_pdf_troca_drive:
+                        _msg += f"\n📄 Termo da troca (PDF): {_link_pdf_troca_drive}"
                     _thread_ref=_dados["numero"]
                     _thread_key=_thread_key_google_chat("troca", _thread_ref)
                     _chat_ok=enviar_notificacao_google_chat(_msg,thread_key=_thread_key)
@@ -4578,8 +4620,8 @@ else:
                     st.session_state["troca_itens_digitais"]=[]; st.session_state["troca_form_suffix"]+=1
                     if _chat_ok: st.success(f"Troca {_dados['numero']} registrada e notificada no Google Chat. Status: Troca pendente.")
                     else: st.warning(f"Troca {_dados['numero']} registrada, mas o aviso no Google Chat não foi confirmado. Confira os Logs/Secrets.")
-                    if _erro_foto_troca_drive:
-                        st.warning("Troca registrada, mas a foto não foi enviada ao Drive. Confira os Logs e a configuração do Google Drive.")
+                    if _erro_foto_troca_drive or _erro_pdf_troca_drive:
+                        st.warning("Troca registrada, mas um ou mais anexos não foram enviados ao Drive. Confira a configuração do Google Drive.")
                     st.rerun()
                 except Exception as _e_t:
                     try: _conn_t.rollback()
@@ -5040,6 +5082,17 @@ else:
                             elif erro_anexo_rom:
                                 erros_anexos_drive_rom.append(erro_anexo_rom)
 
+                        pdf_buffer_novo = gerar_pdf_romaneio(romaneio_dict_atual, itens_salvos_pdf)
+                        link_pdf_romaneio, erro_pdf_romaneio = enviar_anexo_google_drive(
+                            f"Romaneio_{num_rom_final}.pdf",
+                            pdf_buffer_novo.getvalue(),
+                            "application/pdf",
+                        )
+                        if link_pdf_romaneio:
+                            links_anexos_drive_rom.append(f"Romaneio PDF: {link_pdf_romaneio}")
+                        elif erro_pdf_romaneio:
+                            erros_anexos_drive_rom.append(erro_pdf_romaneio)
+
                         itens_romaneio_chat = st.session_state["itens_romaneio"]
                         primeiro_item_chat = itens_romaneio_chat[0].get("produto", "Diversos") if itens_romaneio_chat else "Diversos"
                         mensagem_romaneio_chat = (
@@ -5057,7 +5110,6 @@ else:
                             mensagem_romaneio_chat += "\n\n📎 Anexos da operação no Drive:\n" + "\n".join(links_anexos_drive_rom)
                         chat_romaneio_enviado = enviar_notificacao_google_chat(mensagem_romaneio_chat, thread_key=_thread_key_google_chat("romaneio", num_rom_final))
 
-                        pdf_buffer_novo = gerar_pdf_romaneio(romaneio_dict_atual, itens_salvos_pdf)
                         st.session_state["ultimo_pdf_bytes"] = pdf_buffer_novo.getvalue()
                         st.session_state["ultimo_num_romaneio"] = num_rom_final
                         st.session_state["itens_romaneio"] = []
@@ -5344,6 +5396,7 @@ else:
                                                             try:
                                                                 path_foto_ed = row_sel.get("caminho_foto", "")
                                                                 b64_foto_ed = row_sel.get("foto_b64", "")
+                                                                b_up_rom = None
                                                                 if novo_anexo_rom_up:
                                                                     if not os.path.exists("uploads"): os.makedirs("uploads")
                                                                     path_foto_ed = os.path.join("uploads", f"ROM_EDIT_{row_sel['numero_romaneio']}_{novo_anexo_rom_up.name}")
@@ -5365,7 +5418,32 @@ else:
                                                                     )
                                                                 conn_urom.commit()
                                                                 st.cache_data.clear()
-                                                                st.success("Romaneio atualizado com sucesso pelo administrador!")
+                                                                link_anexo_rom_edit = None
+                                                                erro_anexo_rom_edit = None
+                                                                if novo_anexo_rom_up and b_up_rom:
+                                                                    link_anexo_rom_edit, erro_anexo_rom_edit = enviar_anexo_google_drive(
+                                                                        f"Romaneio_EDIT_{row_sel['numero_romaneio']}_{novo_anexo_rom_up.name}",
+                                                                        b_up_rom,
+                                                                        getattr(novo_anexo_rom_up, "type", None),
+                                                                    )
+                                                                _msg_rom_editado = (
+                                                                    "✏️ *ROMANEIO ATUALIZADO*\n"
+                                                                    f"Romaneio: {row_sel['numero_romaneio']}\n"
+                                                                    f"Fornecedor: {novo_forn_ed.strip()}\n"
+                                                                    f"Atualizado por: {user_info['nome']}"
+                                                                )
+                                                                if link_anexo_rom_edit:
+                                                                    _msg_rom_editado += f"\n\n📎 Novo anexo no Drive: {link_anexo_rom_edit}"
+                                                                _chat_rom_edit_ok = enviar_notificacao_google_chat(
+                                                                    _msg_rom_editado,
+                                                                    thread_key=_thread_key_google_chat("romaneio", str(row_sel["numero_romaneio"]).strip()),
+                                                                )
+                                                                if _chat_rom_edit_ok:
+                                                                    st.success("Romaneio atualizado e aviso enviado ao Google Chat oficial.")
+                                                                else:
+                                                                    st.warning("Romaneio atualizado, mas o Google Chat oficial não confirmou o envio.")
+                                                                if erro_anexo_rom_edit:
+                                                                    st.warning("O anexo novo foi salvo no registro, mas não foi enviado ao Drive.")
                                                                 st.rerun()
                                                             except Exception as e:
                                                                 conn_urom.rollback()
@@ -5439,6 +5517,14 @@ else:
                                 )
                                 conn_b.commit()
                                 st.cache_data.clear()
+                                link_anexo_bonf_chat = None
+                                erro_anexo_bonf_chat = None
+                                if anexo_bonf:
+                                    link_anexo_bonf_chat, erro_anexo_bonf_chat = enviar_anexo_google_drive(
+                                        f"Bonificacao_{num_nota_bonf.strip()}_{anexo_bonf.name}",
+                                        anexo_bytes,
+                                        getattr(anexo_bonf, "type", None),
+                                    )
                                 mensagem_bonificacao_chat = (
                                     f"🎁 *{_rotulo_nova_bonificacao(tipo_bonf_sel)}*\n"
                                     f"Nota fiscal: {num_nota_bonf.strip()}\n"
@@ -5449,8 +5535,12 @@ else:
                                     f"Status: {status_bonf}\n"
                                     f"Data de entrada: {dt_entrada_str}"
                                 )
+                                if link_anexo_bonf_chat:
+                                    mensagem_bonificacao_chat += f"\n\n📎 Anexo da bonificação no Drive: {link_anexo_bonf_chat}"
                                 chat_bonificacao_enviado = enviar_notificacao_google_chat(mensagem_bonificacao_chat, thread_key=_thread_key_google_chat("bonificacao", num_nota_bonf.strip()))
-                                status_chat_bonf = " Google Chat notificado." if chat_bonificacao_enviado else " (Google Chat não notificado; confira os Secrets)."
+                                status_chat_bonf = " Google Chat oficial notificado." if chat_bonificacao_enviado else " (Google Chat oficial não confirmou o envio; confira os Logs)."
+                                if erro_anexo_bonf_chat:
+                                    status_chat_bonf += " O PDF foi salvo no registro, mas não foi enviado ao Drive."
                                 st.session_state["bonf_form_suf"] += 1
                                 st.success("Bonificação salva com sucesso com anexo persistido!" + status_chat_bonf)
                                 st.rerun()
@@ -5598,6 +5688,7 @@ else:
 
                                 path_novo_arq = reg_obj_atual["caminho_anexo"]
                                 b64_novo_arq = reg_obj_atual.get("anexo_b64", "")
+                                bytes_up = None
                                 if novo_anexo_up:
                                     if not os.path.exists("uploads"): os.makedirs("uploads")
                                     path_novo_arq = os.path.join("uploads", f"NF_EDIT_{reg_obj_atual['numero_nota']}_{novo_anexo_up.name}")
@@ -5619,6 +5710,14 @@ else:
                                     )
                                 conn_up_dir.commit()
                                 st.cache_data.clear()
+                                link_anexo_bonf_atualizado = None
+                                erro_anexo_bonf_atualizado = None
+                                if novo_anexo_up and bytes_up:
+                                    link_anexo_bonf_atualizado, erro_anexo_bonf_atualizado = enviar_anexo_google_drive(
+                                        f"Bonificacao_EDIT_{reg_obj_atual['numero_nota']}_{novo_anexo_up.name}",
+                                        bytes_up,
+                                        getattr(novo_anexo_up, "type", None),
+                                    )
                                 _msg_bonf_atualizada = (
                                     "✏️ *BONIFICAÇÃO ATUALIZADA*\n"
                                     f"Nota fiscal: {reg_obj_atual['numero_nota']}\n"
@@ -5628,14 +5727,18 @@ else:
                                     f"Data da atualização: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y %H:%M:%S')}\n"
                                     f"Atualizado por: {user_info['nome']}"
                                 )
+                                if link_anexo_bonf_atualizado:
+                                    _msg_bonf_atualizada += f"\n\n📎 Novo anexo no Drive: {link_anexo_bonf_atualizado}"
                                 _chat_bonf_atualizada_ok = enviar_notificacao_google_chat(
                                     _msg_bonf_atualizada,
                                     thread_key=_thread_key_google_chat("bonificacao", reg_obj_atual["numero_nota"]),
                                 )
                                 if _chat_bonf_atualizada_ok:
-                                    st.success("Registo atualizado e aviso enviado ao Google Chat.")
+                                    st.success("Registo atualizado e aviso enviado ao Google Chat oficial.")
                                 else:
-                                    st.warning("Registo atualizado, mas o Google Chat não confirmou o envio. Confira os Logs.")
+                                    st.warning("Registo atualizado, mas o Google Chat oficial não confirmou o envio. Confira os Logs.")
+                                if erro_anexo_bonf_atualizado:
+                                    st.warning("O anexo novo foi salvo no registro, mas não foi enviado ao Drive.")
                                 st.rerun()
                             except Exception as e:
                                 conn_up_dir.rollback()
@@ -6054,11 +6157,23 @@ else:
                                         f"Saldo disponível após o uso: R$ {fmt_ptbr(novo_saldo_restante_nota, 2)}\n"
                                         f"Status da nota de entrada: {st_auto_l2}"
                                     )
+                                    link_anexo_baixa_chat = None
+                                    erro_anexo_baixa_chat = None
+                                    if nf_baixa_file:
+                                        link_anexo_baixa_chat, erro_anexo_baixa_chat = enviar_anexo_google_drive(
+                                            f"Baixa_Avaria_{lojas_baixa_sel}_{data_hora_baixa_str}_{nf_baixa_file.name}",
+                                            bytes_baixa,
+                                            getattr(nf_baixa_file, "type", None),
+                                        )
+                                        if link_anexo_baixa_chat:
+                                            mensagem_baixa_chat += f"\n\n📎 Anexo da baixa no Drive: {link_anexo_baixa_chat}"
                                     _baixa_chat_ok = enviar_notificacao_google_chat(
                                         mensagem_baixa_chat,
                                         thread_key=_thread_key_google_chat("bonificacao", str(nf_b_entrada_sel).strip() or "sem-nota-entrada")
                                     )
-                                    _status_baixa_chat = " Notificação enviada ao Google Chat." if _baixa_chat_ok else " (Não foi possível enviar a notificação da baixa ao Google Chat.)"
+                                    _status_baixa_chat = " Notificação enviada ao Google Chat oficial." if _baixa_chat_ok else " (O Google Chat oficial não confirmou o envio da notificação da baixa.)"
+                                    if erro_anexo_baixa_chat:
+                                        _status_baixa_chat += " O anexo foi salvo no registro, mas não foi enviado ao Drive."
 
                                     if ref_transf_limpa:
                                         time_module.sleep(1.1)
@@ -6222,6 +6337,7 @@ else:
 
                                         path_nf_bx_ed = reg_bx_atual.get("nf_baixa", "")
                                         b64_nf_bx_ed = reg_bx_atual.get("nf_baixa_b64", "")
+                                        bytes_bx_up = None
                                         if novo_anexo_bx_up:
                                             if not os.path.exists("uploads"):
                                                 os.makedirs("uploads")
@@ -6282,6 +6398,14 @@ else:
 
                                         conn_up_bx.commit()
                                         st.cache_data.clear()
+                                        link_anexo_baixa_atualizado = None
+                                        erro_anexo_baixa_atualizado = None
+                                        if novo_anexo_bx_up and bytes_bx_up:
+                                            link_anexo_baixa_atualizado, erro_anexo_baixa_atualizado = enviar_anexo_google_drive(
+                                                f"Baixa_Avaria_EDIT_{novo_ref_bx}_{novo_anexo_bx_up.name}",
+                                                bytes_bx_up,
+                                                getattr(novo_anexo_bx_up, "type", None),
+                                            )
                                         _msg_baixa_atualizada = (
                                             "✏️ *ATUALIZAÇÃO DE BAIXA DE AVARIA*\n"
                                             f"Nota de transferência de bonificação utilizada: {novo_ref_bx}\n"
@@ -6295,14 +6419,18 @@ else:
                                             f"Data da atualização: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y %H:%M:%S')}\n"
                                             f"Atualizado por: {user_info['nome']}"
                                         )
+                                        if link_anexo_baixa_atualizado:
+                                            _msg_baixa_atualizada += f"\n\n📎 Novo anexo da baixa no Drive: {link_anexo_baixa_atualizado}"
                                         _chat_baixa_atualizada_ok = enviar_notificacao_google_chat(
                                             _msg_baixa_atualizada,
                                             thread_key=_thread_key_google_chat("bonificacao", nf_ent_ed_limpa),
                                         )
                                         if _chat_baixa_atualizada_ok:
-                                            st.success("Baixa atualizada e aviso enviado ao Google Chat.")
+                                            st.success("Baixa atualizada e aviso enviado ao Google Chat oficial.")
                                         else:
-                                            st.warning("Baixa atualizada, mas o Google Chat não confirmou o envio. Confira os Logs.")
+                                            st.warning("Baixa atualizada, mas o Google Chat oficial não confirmou o envio. Confira os Logs.")
+                                        if erro_anexo_baixa_atualizado:
+                                            st.warning("O anexo novo foi salvo no registro, mas não foi enviado ao Drive.")
                                         st.rerun()
                                     except Exception as e:
                                         conn_up_bx.rollback()
