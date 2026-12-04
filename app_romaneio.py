@@ -6008,17 +6008,28 @@ else:
                 st.dataframe(df_tr_show[["N° Nota de Transferência", "Loja Origem", "Produto Hortifrúti", "Valor Original (R$)", "Saldo Disponível (R$)"]], use_container_width=True, hide_index=True, height=180)
 
         prods_cad_v = carregar_produtos_cached()
-        produtos_baixa_catalogo = []
+        opcoes_produtos_baixa = []
         for p in prods_cad_v:
             c_prod = str(p[0]).strip() if p[0] and str(p[0]).strip() else "S/Cód"
             c_bar = str(p[1]).strip() if p[1] and str(p[1]).strip() else "S/Barras"
             nome_prod = str(p[2] or "").strip()
-            produtos_baixa_catalogo.append({
-                "opcao": f"{c_prod} | Barras: {c_bar} | {nome_prod}",
-                "codigo": c_prod,
-                "barras": c_bar,
-                "nome": nome_prod,
-            })
+            opcoes_produtos_baixa.append((c_prod, c_bar, nome_prod))
+
+        def _rotulo_produto_baixa(item):
+            if item is None:
+                return ""
+            c_prod, c_bar, nome_prod = item
+            # O código de barras 2363 é exclusivo do MAMAO KG na planilha.
+            # Mostrá-lo no início faz o seletor priorizar o item ao pesquisar 2363.
+            if c_prod == "165660" and c_bar == "2363" and _normalizar_cabecalho_excel(nome_prod) == "mamao kg":
+                return f"{c_bar} | Código: {c_prod} | {nome_prod}"
+            return f"{c_prod} | Barras: {c_bar} | {nome_prod}"
+
+        def _valor_produto_baixa(item):
+            if item is None:
+                return ""
+            c_prod, c_bar, nome_prod = item
+            return f"{c_prod} | Barras: {c_bar} | {nome_prod}"
 
         with st.expander("➕ Registrar Nova Baixa de Avaria", expanded=False):
             lista_lojas_reg = ["LOJA 02 NOVA CIDADE", "LOJA 03 TERRA NOVA", "LOJA 04 MANOA", "LOJA 05 ZUMBI", "LOJA 06 OSWALDO FROTA", "LOJA 07 MOSAICO"]
@@ -6066,44 +6077,6 @@ else:
             with ctl_hint:
                 st.caption(f"Produtos nesta baixa: {st.session_state[qtd_produtos_key]} (até 20)")
 
-            opcoes_filtradas_por_linha = {}
-            st.caption("Pesquise pelo código completo do produto, pelo código de barras completo ou por parte do nome. Códigos numéricos retornam somente correspondências exatas.")
-            for indice_busca in range(int(st.session_state[qtd_produtos_key])):
-                chave_busca_prod = f"bx_busca_prod_{bx_suf}_{indice_busca}"
-                busca_prod = st.text_input(
-                    f"Buscar produto {indice_busca + 1} por código ou nome",
-                    key=chave_busca_prod,
-                    placeholder="Digite o código completo ou o nome do produto",
-                ).strip()
-                if busca_prod.isdigit():
-                    resultados_busca = [
-                        item for item in produtos_baixa_catalogo
-                        if item["codigo"].strip() == busca_prod
-                        or item["barras"].strip() == busca_prod
-                    ]
-                elif busca_prod:
-                    busca_normalizada = _normalizar_cabecalho_excel(busca_prod)
-                    resultados_busca = [
-                        item for item in produtos_baixa_catalogo
-                        if busca_normalizada in _normalizar_cabecalho_excel(item["nome"])
-                        or busca_prod.casefold() in item["codigo"].casefold()
-                    ]
-                else:
-                    # Exige a pesquisa dedicada antes de abrir opções; o filtro
-                    # nativo do selectbox procura por qualquer trecho do rótulo.
-                    resultados_busca = []
-
-                opcoes_linha = [item["opcao"] for item in resultados_busca]
-                opcoes_filtradas_por_linha[indice_busca] = opcoes_linha
-                chave_produto_linha = f"bx_prod_{bx_suf}_{indice_busca}"
-                if st.session_state.get(chave_produto_linha, "") not in [""] + opcoes_linha:
-                    st.session_state[chave_produto_linha] = ""
-                if busca_prod and not opcoes_linha:
-                    st.warning(
-                        f"Nenhum produto encontrado para {busca_prod}. "
-                        "Confira o código ou cadastre o produto em Cadastros > Produtos."
-                    )
-
             with st.form(f"form_registro_baixa_modelo_{bx_suf}", clear_on_submit=False):
                 ref_bon_transf = st.selectbox(
                     "Ref. Bon. transferência (opcional)",
@@ -6123,12 +6096,17 @@ else:
                     st.markdown(f"**Produto {indice_produto + 1}**")
                     col_produto, col_qtd, col_valor = st.columns([2, 1, 1])
                     with col_produto:
-                        produto = st.selectbox(
-                            "Resultado da busca — Produto Hortifrúti",
-                            options=[""] + opcoes_filtradas_por_linha.get(indice_produto, []),
-                            key=f"bx_prod_{bx_suf}_{indice_produto}",
-                            placeholder="Pesquise acima para localizar o produto",
+                        chave_produto_baixa = f"bx_prod_{bx_suf}_{indice_produto}"
+                        if st.session_state.get(chave_produto_baixa) not in [None] + opcoes_produtos_baixa:
+                            st.session_state[chave_produto_baixa] = None
+                        produto_selecionado = st.selectbox(
+                            "Produto Hortifrúti",
+                            options=[None] + opcoes_produtos_baixa,
+                            format_func=_rotulo_produto_baixa,
+                            key=chave_produto_baixa,
+                            placeholder="Digite o código ou nome para localizar",
                         )
+                        produto = _valor_produto_baixa(produto_selecionado)
                     with col_qtd:
                         quantidade = st.text_input(
                             "Qtd (kg/cx)",
