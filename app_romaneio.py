@@ -4626,23 +4626,23 @@ else:
         return buff.getvalue()
 
     def gerar_identificador_numerico_curto(tabela):
-    """Gera um identificador numérico de seis dígitos que ainda não está em uso."""
-    colunas = {"romaneios": "numero_romaneio", "troca_avarias": "numero_controle"}
-    coluna = colunas.get(tabela)
-    if not coluna:
-        raise ValueError("Tabela de identificador inválida.")
-    conn, db_type = get_db_connection()
-    try:
-        cur = conn.cursor()
-        placeholder = "%s" if db_type == "postgres" else "?"
-        for _ in range(100):
-            numero = f"{uuid.uuid4().int % 1_000_000:06d}"
-            cur.execute(f"SELECT 1 FROM {tabela} WHERE {coluna} = {placeholder} LIMIT 1", (numero,))
-            if not cur.fetchone():
-                return numero
-        raise RuntimeError("Não foi possível gerar um número livre de seis dígitos.")
-    finally:
-        conn.close()
+        """Gera um identificador numérico de seis dígitos que ainda não está em uso."""
+        colunas = {"romaneios": "numero_romaneio", "troca_avarias": "numero_controle"}
+        coluna = colunas.get(tabela)
+        if not coluna:
+            raise ValueError("Tabela de identificador inválida.")
+        conn, db_type = get_db_connection()
+        try:
+            cur = conn.cursor()
+            placeholder = "%s" if db_type == "postgres" else "?"
+            for _ in range(100):
+                numero = f"{uuid.uuid4().int % 1_000_000:06d}"
+                cur.execute(f"SELECT 1 FROM {tabela} WHERE {coluna} = {placeholder} LIMIT 1", (numero,))
+                if not cur.fetchone():
+                    return numero
+            raise RuntimeError("Não foi possível gerar um número livre de seis dígitos.")
+        finally:
+            conn.close()
 
 
 if menu == "Troca por Troca de Avarias":
