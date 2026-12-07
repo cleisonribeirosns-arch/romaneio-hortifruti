@@ -6355,33 +6355,68 @@ else:
                         st.session_state.pop(chave_campo, None)
                 st.session_state.pop(f"bx_file_{bx_suf}", None)
 
+            chave_busca_prod_baixa = f"bx_busca_prod_{bx_suf}"
+            chave_resultados_prod_baixa = f"bx_resultados_prod_{bx_suf}"
+            chave_escolha_prod_baixa = f"bx_resultado_prod_{bx_suf}"
+
+            def _confirmar_busca_prod_baixa():
+                consulta = str(st.session_state.get(chave_busca_prod_baixa, "") or "").strip()
+                resultados = buscar_produtos_para_selecao(opcoes_produtos_baixa, consulta)
+                st.session_state[chave_resultados_prod_baixa] = resultados
+                st.session_state[chave_escolha_prod_baixa] = None
+                if len(resultados) == 1:
+                    selecionados = st.session_state.get(chave_produtos_baixa, [])
+                    if resultados[0] not in selecionados:
+                        st.session_state[chave_produtos_baixa] = selecionados + [resultados[0]]
+                    st.session_state[chave_busca_prod_baixa] = ""
+                    st.session_state[chave_resultados_prod_baixa] = []
+
+            def _adicionar_escolha_prod_baixa():
+                escolhido = st.session_state.get(chave_escolha_prod_baixa)
+                selecionados = st.session_state.get(chave_produtos_baixa, [])
+                if escolhido is not None and escolhido not in selecionados:
+                    st.session_state[chave_produtos_baixa] = selecionados + [escolhido]
+                st.session_state[chave_busca_prod_baixa] = ""
+                st.session_state[chave_resultados_prod_baixa] = []
+                st.session_state[chave_escolha_prod_baixa] = None
+
+            def _remover_produto_baixa(produto):
+                selecionados = st.session_state.get(chave_produtos_baixa, [])
+                st.session_state[chave_produtos_baixa] = [item for item in selecionados if item != produto]
+
             busca_prod_baixa = st.text_input(
-                "Pesquisar produto por código exato ou nome",
-                key=f"bx_busca_prod_{bx_suf}",
-                on_change=lambda: None,
-                placeholder="Digite o código e pressione Enter, ou pesquise pelo nome",
+                "Produto Hortifrúti",
+                key=chave_busca_prod_baixa,
+                on_change=_confirmar_busca_prod_baixa,
+                placeholder="",
             )
-            resultados_prod_baixa = buscar_produtos_para_selecao(opcoes_produtos_baixa, busca_prod_baixa)
-            if resultados_prod_baixa:
-                escolhido_prod_baixa = st.selectbox(
-                    "Resultado da busca",
+            resultados_prod_baixa = st.session_state.get(chave_resultados_prod_baixa, [])
+            if len(resultados_prod_baixa) > 1:
+                st.selectbox(
+                    "Produto",
                     options=resultados_prod_baixa,
                     format_func=_rotulo_produto_baixa,
-                    key=f"bx_resultado_prod_{bx_suf}",
+                    key=chave_escolha_prod_baixa,
+                    placeholder=" ",
                 )
-                if st.button("➕ Adicionar produto", key=f"bx_adicionar_prod_{bx_suf}"):
-                    selecionados_atuais = st.session_state.get(chave_produtos_baixa, [])
-                    if escolhido_prod_baixa not in selecionados_atuais:
-                        st.session_state[chave_produtos_baixa] = selecionados_atuais + [escolhido_prod_baixa]
-            elif str(busca_prod_baixa or "").strip():
-                st.caption("Nenhum produto encontrado para essa busca.")
-            produtos_selecionados_baixa = st.multiselect(
-                "Produtos incluídos (remova da lista para desmarcar)",
-                options=list(st.session_state.get(chave_produtos_baixa, [])),
-                format_func=_rotulo_produto_baixa,
-                placeholder="Pesquise e adicione um ou mais produtos",
-                key=chave_produtos_baixa,
-            )
+                st.button(
+                    "➕ Adicionar produto",
+                    key=f"bx_adicionar_prod_{bx_suf}",
+                    on_click=_adicionar_escolha_prod_baixa,
+                )
+            elif str(busca_prod_baixa or "").strip() and not resultados_prod_baixa:
+                st.caption("Nenhum produto encontrado.")
+
+            produtos_selecionados_baixa = list(st.session_state.get(chave_produtos_baixa, []))
+            for idx_prod_baixa, produto_baixa in enumerate(produtos_selecionados_baixa):
+                col_prod_baixa, col_remover_prod_baixa = st.columns([0.94, 0.06])
+                col_prod_baixa.write(_rotulo_produto_baixa(produto_baixa))
+                col_remover_prod_baixa.button(
+                    "✖",
+                    key=f"bx_remover_prod_{bx_suf}_{idx_prod_baixa}",
+                    on_click=_remover_produto_baixa,
+                    args=(produto_baixa,),
+                )
             produtos_baixa_textos = [_valor_produto_baixa(item) for item in produtos_selecionados_baixa]
             produtos_prev_key = f"bx_produtos_prev_{bx_suf}"
             produtos_previos = st.session_state.get(produtos_prev_key, [])
@@ -6397,7 +6432,7 @@ else:
                     "Ref. Bon. transferência (opcional)",
                     options=[""] + opcoes_transf_ref,
                     key=ref_key_bx,
-                    placeholder="Nenhuma nota disponível",
+                    placeholder=" ",
                 )
                 nf_b_entrada_sel = st.selectbox(
                     "NF de B. ENTRADA",
