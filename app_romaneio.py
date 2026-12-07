@@ -2481,7 +2481,6 @@ def salvar_configuracoes_dispositivo(device_id, fonte_cor, fonte_tamanho):
                     atualizado_em = CURRENT_TIMESTAMP
             """, (device_id, fonte_cor, int(fonte_tamanho)))
         conn.commit()
-        st.cache_data.clear()
         carregar_configuracoes_dispositivo.clear()
     except Exception:
         conn.rollback()
@@ -2852,7 +2851,6 @@ def init_db():
                     (senha_hash_adm,)
                 )
         conn.commit()
-        st.cache_data.clear()
     except Exception as e:
         conn.rollback()
         raise e
@@ -2923,7 +2921,6 @@ def fazer_login(login_ou_nome, senha):
                         (hash_novo, usr[0])
                     )
                     conn.commit()
-                    st.cache_data.clear()
                 return (usr[0], usr[1], usr[2], usr[3], usr[5], usr[6], usr[7], usr[8], usr[9])
         return None
     finally:
@@ -4429,7 +4426,6 @@ else:
                                     (nome_novo_wp.strip(), b64_new_bg)
                                 )
                                 conn_ins_w.commit()
-                                st.cache_data.clear()
                                 st.success(f"Wallpaper '{nome_novo_wp}' salvo com sucesso na galeria!")
                             except Exception:
                                 conn_ins_w.rollback()
@@ -4458,7 +4454,6 @@ else:
                                 (tema_val, notif_val, bg_b64_val, u_id)
                             )
                             conn_cfg.commit()
-                            st.cache_data.clear()
                             st.session_state["exibir_modal_config"] = False
                             st.success("Configurações salvas permanentemente com sucesso!")
                             st.rerun()
@@ -4975,20 +4970,57 @@ else:
                     idx_loja_login = lista_lojas_opc.index(loja_atual_usuario) if loja_atual_usuario in lista_lojas_opc else 0
                     loja = st.selectbox("Loja", lista_lojas_opc, index=idx_loja_login, placeholder="", key=f"loja_{k_suffix}")
             with col3:
-                # Um único seletor pesquisável; o texto exibido contém nome e código,
-                # permitindo localizar o fornecedor sem campo de pesquisa duplicado.
-                _forns_opcoes = [""] + forn_nomes_keys
+                _forn_query_key = f"forn_busca_{k_suffix}"
+                _forn_result_key = f"forn_busca_resultado_{k_suffix}"
+
+                def confirmar_busca_fornecedor():
+                    consulta = str(st.session_state.get(_forn_query_key, "") or "").strip()
+                    st.session_state[_forn_result_key] = consulta
+                    st.session_state[f"val_sel_forn_{k_suffix}"] = ""
+                    st.session_state[f"val_cod_forn_{k_suffix}"] = ""
+                    st.session_state[f"sel_forn_{k_suffix}"] = ""
+
+                st.text_input(
+                    "Pesquisar fornecedor por código ou nome (Enter)",
+                    key=_forn_query_key,
+                    placeholder="Digite o código completo ou parte do nome",
+                    on_change=confirmar_busca_fornecedor,
+                )
+                _forn_query = str(st.session_state.get(_forn_result_key, "") or "").strip()
+                _forn_query_norm = _forn_query.casefold()
+                _forns_encontrados = []
+                if _forn_query_norm:
+                    if _forn_query_norm.isdigit():
+                        _forns_encontrados = [
+                            opcao for opcao in forn_nomes_keys
+                            if forn_por_nome[opcao][1].strip() == _forn_query
+                        ]
+                    else:
+                        _forns_encontrados = [
+                            opcao for opcao in forn_nomes_keys
+                            if _forn_query_norm in forn_por_nome[opcao][0].casefold()
+                            or _forn_query_norm == forn_por_nome[opcao][1].casefold()
+                        ]
+
+                if _forn_query_norm and not _forns_encontrados:
+                    st.info("Nenhum fornecedor encontrado para esse código ou nome.")
                 _forn_atual = st.session_state.get(f"val_sel_forn_{k_suffix}", "")
-                _idx_forn = _forns_opcoes.index(_forn_atual) if _forn_atual in _forns_opcoes else 0
+                _forn_resultados_opcoes = [""] + _forns_encontrados
+                _idx_forn = _forn_resultados_opcoes.index(_forn_atual) if _forn_atual in _forn_resultados_opcoes else 0
+                if len(_forns_encontrados) == 1:
+                    _forn_atual = _forns_encontrados[0]
+                    st.session_state[f"val_sel_forn_{k_suffix}"] = _forn_atual
+                    st.session_state[f"val_cod_forn_{k_suffix}"] = forn_por_nome[_forn_atual][1]
+                    st.session_state[f"in_cod_forn_{k_suffix}"] = forn_por_nome[_forn_atual][1]
+                    _idx_forn = 1
                 fornecedor_sel = st.selectbox(
-                    "Fornecedor / Entregador Cadastrado",
-                    options=_forns_opcoes,
+                    "Resultado da pesquisa",
+                    options=_forn_resultados_opcoes,
                     index=_idx_forn,
                     format_func=lambda opcao: opcao,
                     key=f"sel_forn_{k_suffix}",
-                    on_change=atualizar_por_select
+                    on_change=atualizar_por_select,
                 )
-                # Código vem automaticamente do fornecedor selecionado; não exibir campo duplicado.
                 cod_fornecedor = st.session_state.get(f"val_cod_forn_{k_suffix}", "")
 
             col_tel1, col_tel2 = st.columns([2, 2])
@@ -5203,7 +5235,8 @@ else:
                             itens_salvos_pdf.append([None, itm["produto"], q_val, itm["unidade"], v_u_val, v_t_val])
 
                         conn.commit()
-                        st.cache_data.clear()
+                        _carregar_romaneios_e_totais_cached.clear()
+                        _carregar_dados_bi_cached.clear()
 
                         romaneio_dict_atual = {
                             "numero_romaneio": num_rom_final, "data_recebimento": data_rec_str,
@@ -5458,7 +5491,8 @@ else:
                                                                 _chat_rom_ok=enviar_notificacao_google_chat(_msg_rom_status,thread_key=_thread_key_rom)
                                                             else:
                                                                 _chat_rom_ok=True
-                                                            st.cache_data.clear()
+                                                            _carregar_romaneios_e_totais_cached.clear()
+                                                            _carregar_dados_bi_cached.clear()
                                                             if _chat_rom_ok: st.success("Status atualizado com sucesso e aviso incluído na conversa do romaneio.")
                                                             else: st.warning("Status atualizado, mas o Google Chat não confirmou o aviso. Confira os Logs/Secrets.")
                                                             st.rerun()
@@ -5502,7 +5536,8 @@ else:
                                                                 cur_del.execute("DELETE FROM romaneio_itens WHERE romaneio_id = %s" if db_t_del == "postgres" else "DELETE FROM romaneio_itens WHERE romaneio_id = ?", (r_id_del,))
                                                                 cur_del.execute("DELETE FROM romaneios WHERE id = %s" if db_t_del == "postgres" else "DELETE FROM romaneios WHERE id = ?", (r_id_del,))
                                                                 conn_del.commit()
-                                                                st.cache_data.clear()
+                                                                _carregar_romaneios_e_totais_cached.clear()
+                                                                _carregar_dados_bi_cached.clear()
                                                                 st.success("Excluído com sucesso!")
                                                                 st.rerun()
                                                             except Exception as e:
@@ -5566,7 +5601,8 @@ else:
                                                                         (novo_forn_ed.strip(), novo_cod_forn_ed.strip(), novo_tel_ed.strip(), novo_tipo_op_ed, novo_pag_v_ed, nova_dt_pag_ed.strip(), novas_obs_ed.strip(), r_id_urom)
                                                                     )
                                                                 conn_urom.commit()
-                                                                st.cache_data.clear()
+                                                                _carregar_romaneios_e_totais_cached.clear()
+                                                                _carregar_dados_bi_cached.clear()
                                                                 link_anexo_rom_edit = None
                                                                 erro_anexo_rom_edit = None
                                                                 if novo_anexo_rom_up and b_up_rom:
@@ -5685,7 +5721,9 @@ else:
                                     (num_nota_bonf.strip(), loja_bonf, dt_entrada_str, float(valor_bonf_val), status_bonf, produtos_bonf_texto, path_anexo_bonf, tipo_bonf_sel, b64_anexo_str)
                                 )
                                 conn_b.commit()
-                                st.cache_data.clear()
+                                _carregar_bonificacoes_cached.clear()
+                                _carregar_dados_baixa_operacional_cached.clear()
+                                _carregar_dados_bi_cached.clear()
                                 link_anexo_bonf_chat = None
                                 erro_anexo_bonf_chat = None
                                 if anexo_bonf:
@@ -5883,7 +5921,9 @@ else:
                                         (val_f_edit, nova_loja_nota, nova_data_str, novo_st_nota, novo_prod_nota, novo_tipo_bonf, reg_id_b)
                                     )
                                 conn_up_dir.commit()
-                                st.cache_data.clear()
+                                _carregar_bonificacoes_cached.clear()
+                                _carregar_dados_baixa_operacional_cached.clear()
+                                _carregar_dados_bi_cached.clear()
                                 link_anexo_bonf_atualizado = None
                                 erro_anexo_bonf_atualizado = None
                                 if novo_anexo_up and bytes_up:
@@ -5968,7 +6008,9 @@ else:
                                     (int(id_reg_atual) if db_td_b == "postgres" else id_reg_atual,)
                                 )
                                 conn_del_b.commit()
-                                st.cache_data.clear()
+                                _carregar_bonificacoes_cached.clear()
+                                _carregar_dados_baixa_operacional_cached.clear()
+                                _carregar_dados_bi_cached.clear()
                                 st.success("Bonificação excluída com sucesso!")
                                 st.rerun()
                             except Exception as e:
@@ -6396,7 +6438,10 @@ else:
                                         _transferencia_bonificacao_atualizada = cursor_ins.rowcount > 0
 
                                     conn_ins.commit()
-                                    st.cache_data.clear()
+                                    _carregar_baixas_avarias_cached.clear()
+                                    _carregar_dados_baixa_operacional_cached.clear()
+                                    _carregar_bonificacoes_cached.clear()
+                                    _carregar_dados_bi_cached.clear()
 
                                     if not ref_transf_limpa and is_loja_02:
                                         _linha_transf_chat = "Nota de transferência de bonificação: Não se aplica (entrada direta na Loja 02)\n"
@@ -6663,7 +6708,10 @@ else:
                                             )
 
                                         conn_up_bx.commit()
-                                        st.cache_data.clear()
+                                        _carregar_baixas_avarias_cached.clear()
+                                        _carregar_dados_baixa_operacional_cached.clear()
+                                        _carregar_bonificacoes_cached.clear()
+                                        _carregar_dados_bi_cached.clear()
                                         link_anexo_baixa_atualizado = None
                                         erro_anexo_baixa_atualizado = None
                                         if novo_anexo_bx_up and bytes_bx_up:
@@ -6714,7 +6762,10 @@ else:
                                             (int(id_bx_atual) if db_td_bx == "postgres" else id_bx_atual,)
                                         )
                                         conn_del_bx.commit()
-                                        st.cache_data.clear()
+                                        _carregar_baixas_avarias_cached.clear()
+                                        _carregar_dados_baixa_operacional_cached.clear()
+                                        _carregar_bonificacoes_cached.clear()
+                                        _carregar_dados_bi_cached.clear()
                                         st.success("Baixa excluída com sucesso!")
                                         st.rerun()
                                     except Exception as e:
@@ -7056,7 +7107,6 @@ else:
                                     cursor = conn.cursor()
                                     cursor.execute("INSERT INTO produtos (codigo_barras, codigo_produto, nome, unidade_padrao) VALUES (%s, %s, %s, %s)" if db_type == "postgres" else "INSERT INTO produtos (codigo_barras, codigo_produto, nome, unidade_padrao) VALUES (?, ?, ?, ?)", (cod_bar_input.strip() if cod_bar_input else None, cod_prod_input.strip() if cod_prod_input else None, nome_p.strip().upper(), "KG"))
                                     conn.commit()
-                                    st.cache_data.clear()
                                     carregar_produtos_cached.clear()
                                     st.session_state["prod_form_suf"] += 1
                                     st.success("Cadastrado com sucesso!")
@@ -7133,7 +7183,6 @@ else:
                                             (ep_cod_bar.strip(), ep_cod_prod.strip(), ep_nome.strip().upper(), r_id_upp)
                                         )
                                         conn_up_p.commit()
-                                        st.cache_data.clear()
                                         carregar_produtos_cached.clear()
                                         st.success("Produto atualizado com sucesso!")
                                         st.rerun()
@@ -7154,7 +7203,6 @@ else:
                                             (r_id_delp,)
                                         )
                                         conn_del_p.commit()
-                                        st.cache_data.clear()
                                         carregar_produtos_cached.clear()
                                         st.success("Produto excluído com sucesso!")
                                         st.rerun()
@@ -7185,7 +7233,6 @@ else:
                                     cursor = conn.cursor()
                                     cursor.execute("INSERT INTO fornecedores (codigo_fornecedor, cnpj, nome) VALUES (%s, %s, %s)" if db_type == "postgres" else "INSERT INTO fornecedores (codigo_fornecedor, cnpj, nome) VALUES (?, ?, ?)", (cod_forn_input.strip() if cod_forn_input else None, cnpj_forn_input.strip() if cnpj_forn_input else None, nome_forn_input.strip().upper()))
                                     conn.commit()
-                                    st.cache_data.clear()
                                     carregar_fornecedores_cached.clear()
                                     st.session_state["forn_form_suf"] += 1
                                     st.success("Fornecedor cadastrado!")
@@ -7233,7 +7280,6 @@ else:
                                         (ef_cod.strip(), ef_cnpj.strip(), ef_nome.strip().upper(), r_id_upf)
                                     )
                                     conn_up_f.commit()
-                                    st.cache_data.clear()
                                     carregar_fornecedores_cached.clear()
                                     st.success("Fornecedor atualizado com sucesso!")
                                     st.rerun()
@@ -7254,7 +7300,6 @@ else:
                                         (r_id_delf,)
                                     )
                                     conn_del_f.commit()
-                                    st.cache_data.clear()
                                     carregar_fornecedores_cached.clear()
                                     st.success("Fornecedor excluído com sucesso!")
                                     st.rerun()
@@ -7292,7 +7337,6 @@ else:
                                 senha_hash = gerar_hash_senha(senha_usr.strip())
                                 cursor.execute("INSERT INTO usuarios (nome, login, senha, perfil, loja_atribuida, menus_permitidos) VALUES (%s, %s, %s, %s, %s, %s)" if db_type == "postgres" else "INSERT INTO usuarios (nome, login, senha, perfil, loja_atribuida, menus_permitidos) VALUES (?, ?, ?, ?, ?, ?)", (nome_usr.strip(), login_usr.strip(), senha_hash, perfil_usr, loja_usr.strip(), json.dumps(menus_usr, ensure_ascii=False)))
                                 conn.commit()
-                                st.cache_data.clear()
                                 st.session_state["usr_form_suf"] += 1
                                 st.success(f"Usuário {nome_usr} criado!")
                                 st.rerun()
@@ -7361,7 +7405,6 @@ else:
                                         (eu_nome.strip(), eu_login.strip(), eu_perfil, eu_loja, json.dumps(menus_usr_edit, ensure_ascii=False), r_id_upu)
                                     )
                                 conn_up_u.commit()
-                                st.cache_data.clear()
                                 st.success("Usuário atualizado com sucesso!")
                                 st.rerun()
                             except Exception as e:
@@ -7384,7 +7427,6 @@ else:
                                         (r_id_delu,)
                                     )
                                     conn_del_u.commit()
-                                    st.cache_data.clear()
                                     st.success("Usuário excluído com sucesso!")
                                     st.rerun()
                                 except Exception as e:
