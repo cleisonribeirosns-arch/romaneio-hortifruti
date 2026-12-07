@@ -4646,6 +4646,7 @@ else:
         chave_num_troca = f"troca_num_{sufixo_troca}"
         if chave_num_troca not in st.session_state:
             st.session_state[chave_num_troca] = datetime.now(ZoneInfo("America/Manaus")).strftime("%Y%m%d%H%M%S%f")
+        st.session_state[chave_num_troca] = re.sub(r"\D", "", str(st.session_state[chave_num_troca]))
         def _sanitizar_numero_troca():
             st.session_state[chave_num_troca] = re.sub(r"\D", "", str(st.session_state.get(chave_num_troca, "")))
         numero_troca = st.text_input(
@@ -5017,7 +5018,9 @@ else:
                     st.session_state[chave_num_rom] = datetime.now(ZoneInfo("America/Manaus")).strftime("%Y%m%d%H%M%S")
                 else:
                     st.session_state[chave_num_rom] = re.sub(r"\D", "", str(st.session_state[chave_num_rom]))
-                num_romaneio = st.text_input("Número do Romaneio (somente números)", value=st.session_state[chave_num_rom], disabled=True, key=f"num_rom_{k_suffix}")
+                chave_widget_num_rom = f"num_rom_{k_suffix}"
+                st.session_state[chave_widget_num_rom] = st.session_state[chave_num_rom]
+                num_romaneio = st.text_input("Número do Romaneio (somente números)", disabled=True, key=chave_widget_num_rom)
                 tipo_operacao = st.selectbox("Tipo de Operação", ["", "Compra", "Bonificação", "Transferência", "Transferência/Bonificação", "Troca por Troca"], index=0, key=f"tipo_op_{k_suffix}", placeholder="")
             with col2:
                 data_rec_val = seletor_data_unificado("Data do Recebimento", f"rec_{k_suffix}")
