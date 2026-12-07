@@ -4715,9 +4715,10 @@ if menu == "Troca por Troca de Avarias":
             st.session_state[_kfc] = str(_forn_sel[1] or "").strip()
         elif len(_forns_resultado_t) > 1:
             _forn_sel = st.selectbox(
-                "Resultado da pesquisa",
-                _forns_resultado_t,
-                format_func=lambda x: f"{x[0]} | Código: {x[1] or ''}",
+                "Fornecedor",
+                [None] + _forns_resultado_t,
+                format_func=lambda x: "" if x is None else f"{x[0]} | Código: {x[1] or ''}",
+                placeholder=" ",
                 key=_kf,
                 on_change=_troca_forn_change,
             )
