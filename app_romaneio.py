@@ -2097,6 +2097,24 @@ def _criar_indice_busca_produtos(produtos):
     }
 
 
+
+
+def buscar_produtos_para_selecao(produtos, consulta):
+    """Busca exata por códigos numéricos e parcial por nome para seletores múltiplos."""
+    termo = str(consulta or "").strip()
+    if not termo:
+        return []
+    if termo.isdigit():
+        return [tuple(p[:3]) for p in buscar_produtos_exatos(produtos, termo)]
+    termo_norm = termo.casefold()
+    return [
+        tuple(p[:3])
+        for p in produtos
+        if termo_norm in str(p[2] or "").casefold()
+        or termo_norm == str(p[0] or "").strip().casefold()
+        or termo_norm == str(p[1] or "").strip().casefold()
+    ]
+
 def buscar_produtos_exatos(produtos, consulta):
     """Busca por código interno, barras equivalentes ou descrição exata."""
     consulta_norm = str(consulta or "").strip().lower()
@@ -5687,6 +5705,29 @@ else:
         bf_suf = st.session_state["bonf_form_suf"]
 
         with st.expander("➕ Cadastrar Nova Bonificação", expanded=False):
+            chave_prod_bonf = f"bonf_prod_{bf_suf}"
+            st.session_state.setdefault(chave_prod_bonf, [])
+            busca_bonf = st.text_input(
+                "Pesquisar produto por código exato ou nome",
+                key=f"bonf_busca_prod_{bf_suf}",
+                on_change=lambda: None,
+                placeholder="Digite o código e pressione Enter, ou pesquise pelo nome",
+            )
+            resultados_bonf = buscar_produtos_para_selecao(prods_cad, busca_bonf)
+            if resultados_bonf:
+                rotulos_bonf_busca = [f"{p[0] or 'S/Cód'} | Barras: {p[1] or 'S/Barras'} | {p[2]}" for p in resultados_bonf]
+                escolhido_bonf = st.selectbox("Resultado da busca", rotulos_bonf_busca, key=f"bonf_resultado_prod_{bf_suf}")
+                if st.button("➕ Adicionar produto", key=f"bonf_adicionar_prod_{bf_suf}"):
+                    if escolhido_bonf not in st.session_state[chave_prod_bonf]:
+                        st.session_state[chave_prod_bonf].append(escolhido_bonf)
+            elif str(busca_bonf or "").strip():
+                st.caption("Nenhum produto encontrado para essa busca.")
+            prod_bonf = st.multiselect(
+                "Produtos incluídos (remova da lista para desmarcar)",
+                options=list(st.session_state[chave_prod_bonf]),
+                key=chave_prod_bonf,
+                placeholder="Pesquise e adicione um ou mais produtos",
+            )
             with st.form(f"form_cad_bonificacao_{bf_suf}", clear_on_submit=False):
                 col_b1, col_b2, col_b3 = st.columns([1.5, 1.5, 1.5])
                 with col_b1:
@@ -5698,12 +5739,6 @@ else:
                     valor_bonf_str = st.text_input("Valor da Bonificação (R$)", placeholder="", key=f"bonf_val_{bf_suf}")
                     tipo_bonf_sel = st.selectbox("Tipo de Bonificação", ["", "Bonificação", "Transferência de Bonificação"], index=0, placeholder="", key=f"tipo_bonf_input_sel_{bf_suf}")
                 with col_b3:
-                    prod_bonf = st.multiselect(
-                        "Produtos Hortifrúti",
-                        options=lista_opcoes_prod,
-                        placeholder="Selecione um ou mais produtos",
-                        key=f"bonf_prod_{bf_suf}",
-                    )
                     anexo_bonf = st.file_uploader("Anexar NF (PDF ou Imagem)", type=["pdf", "png", "jpg", "jpeg"], key=f"bonf_anx_{bf_suf}")
 
                 col_dt1, col_dt2, col_dt3 = st.columns([1.5, 1.5, 1.5])
@@ -6283,11 +6318,31 @@ else:
                         st.session_state.pop(chave_campo, None)
                 st.session_state.pop(f"bx_file_{bx_suf}", None)
 
+            busca_prod_baixa = st.text_input(
+                "Pesquisar produto por código exato ou nome",
+                key=f"bx_busca_prod_{bx_suf}",
+                on_change=lambda: None,
+                placeholder="Digite o código e pressione Enter, ou pesquise pelo nome",
+            )
+            resultados_prod_baixa = buscar_produtos_para_selecao(opcoes_produtos_baixa, busca_prod_baixa)
+            if resultados_prod_baixa:
+                escolhido_prod_baixa = st.selectbox(
+                    "Resultado da busca",
+                    options=resultados_prod_baixa,
+                    format_func=_rotulo_produto_baixa,
+                    key=f"bx_resultado_prod_{bx_suf}",
+                )
+                if st.button("➕ Adicionar produto", key=f"bx_adicionar_prod_{bx_suf}"):
+                    selecionados_atuais = st.session_state.get(chave_produtos_baixa, [])
+                    if escolhido_prod_baixa not in selecionados_atuais:
+                        st.session_state[chave_produtos_baixa] = selecionados_atuais + [escolhido_prod_baixa]
+            elif str(busca_prod_baixa or "").strip():
+                st.caption("Nenhum produto encontrado para essa busca.")
             produtos_selecionados_baixa = st.multiselect(
-                "Produtos Hortifrúti",
-                options=opcoes_produtos_baixa,
+                "Produtos incluídos (remova da lista para desmarcar)",
+                options=list(st.session_state.get(chave_produtos_baixa, [])),
                 format_func=_rotulo_produto_baixa,
-                placeholder="Digite o código ou nome e selecione um ou mais produtos",
+                placeholder="Pesquise e adicione um ou mais produtos",
                 key=chave_produtos_baixa,
             )
             produtos_baixa_textos = [_valor_produto_baixa(item) for item in produtos_selecionados_baixa]
