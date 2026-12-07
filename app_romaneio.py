@@ -3831,6 +3831,16 @@ def obter_css_fundo(tema_selecionado, custom_b64=""):
     </style>
     """
 
+@st.cache_resource(show_spinner=False, max_entries=8)
+def _ler_imagem_fundo_b64_cached(caminho_imagem, mtime_ns, tamanho_bytes):
+    """Reaproveita a imagem padrão já codificada entre os reruns do Streamlit."""
+    try:
+        with open(caminho_imagem, "rb") as arquivo_fundo:
+            return base64.b64encode(arquivo_fundo.read()).decode("utf-8")
+    except Exception:
+        return ""
+
+
 img_padrao_fundo = None
 arquivos_raiz = os.listdir(".") if os.path.exists(".") else []
 candidatos_prioritarios = [
@@ -3859,8 +3869,12 @@ if not img_padrao_fundo:
 b64_padrao_global = ""
 if img_padrao_fundo:
     try:
-        with open(img_padrao_fundo, "rb") as f_bg_glob:
-            b64_padrao_global = base64.b64encode(f_bg_glob.read()).decode('utf-8')
+        _meta_fundo = os.stat(img_padrao_fundo)
+        b64_padrao_global = _ler_imagem_fundo_b64_cached(
+            img_padrao_fundo,
+            int(_meta_fundo.st_mtime_ns),
+            int(_meta_fundo.st_size),
+        )
     except Exception:
         pass
 
