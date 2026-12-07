@@ -2071,8 +2071,10 @@ def _variantes_codigo_barras_busca(codigo):
     return variantes
 
 
-@st.cache_resource(show_spinner=False, max_entries=2)
-def _indice_busca_produtos_cached(produtos):
+_PRODUTOS_BUSCA_INDICE = None
+
+
+def _criar_indice_busca_produtos(produtos):
     """Cria índices exatos reutilizáveis para um catálogo imutável."""
     por_codigo = {}
     por_barra = {}
@@ -2100,8 +2102,12 @@ def buscar_produtos_exatos(produtos, consulta):
     consulta_norm = str(consulta or "").strip().lower()
     if not consulta_norm or not produtos:
         return []
-    # Os registros são tuplas imutáveis; a chave evita reconstruir o índice a cada busca.
-    indice = _indice_busca_produtos_cached(tuple(produtos))
+    # O índice é preparado junto com o catálogo e reutilizado sem percorrê-lo novamente.
+    global _PRODUTOS_BUSCA_INDICE
+    indice = _PRODUTOS_BUSCA_INDICE
+    if indice is None:
+        indice = _criar_indice_busca_produtos(tuple(produtos))
+        _PRODUTOS_BUSCA_INDICE = indice
     encontrados = set(indice["codigo"].get(consulta_norm, ()))
     encontrados.update(indice["descricao"].get(consulta_norm, ()))
     for variante in _variantes_codigo_barras_busca(consulta_norm):
@@ -2177,7 +2183,10 @@ def carregar_produtos_cached():
                 if nome and (not atual[2] or str(atual[2]).isdigit()):
                     atual[2] = nome
             unicos[chave] = tuple(atual)
-    return sorted(unicos.values(), key=lambda p: str(p[2]).casefold())
+    resultado = sorted(unicos.values(), key=lambda p: str(p[2]).casefold())
+    global _PRODUTOS_BUSCA_INDICE
+    _PRODUTOS_BUSCA_INDICE = _criar_indice_busca_produtos(tuple(resultado))
+    return resultado
 
 
 @st.cache_data(ttl=300, show_spinner=False)
