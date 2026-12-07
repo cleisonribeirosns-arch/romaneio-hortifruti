@@ -2120,13 +2120,19 @@ def carregar_produtos_cached():
                 continue
             c_bar, c_cod, c_nome = df.columns[0], df.columns[2], df.columns[4]
             c_un = _achar_coluna_excel(df, "unidade")
-            for _, row in df.iterrows():
-                nome = _valor_excel_texto(row.get(c_nome, ""))
+            valores_barra = df[c_bar].tolist()
+            valores_codigo = df[c_cod].tolist()
+            valores_nome = df[c_nome].tolist()
+            valores_unidade = df[c_un].tolist() if c_un is not None else ["KG"] * len(df)
+            for raw_barra, raw_codigo, raw_nome, raw_unidade in zip(
+                valores_barra, valores_codigo, valores_nome, valores_unidade
+            ):
+                nome = _valor_excel_texto(raw_nome)
                 if not nome or nome.lower() in ("nan", "none", "produto", "descrição", "descricao"):
                     continue
-                cod = _valor_excel_texto(row.get(c_cod, ""))
-                bar = _codigo_barras_planilha(row.get(c_bar, ""))
-                un = _valor_excel_texto(row.get(c_un, "")).upper() if c_un is not None else "KG"
+                cod = _valor_excel_texto(raw_codigo)
+                bar = _codigo_barras_planilha(raw_barra)
+                un = _valor_excel_texto(raw_unidade).upper() if c_un is not None else "KG"
                 if not un or un.lower() == "nan":
                     un = "KG"
                 produtos_excel.append((cod, bar, nome, un))
