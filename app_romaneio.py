@@ -5018,8 +5018,8 @@ else:
                 _matches_rom = []
                 if _qprod:
                     for _produto_encontrado in buscar_produtos_exatos(produtos_lista, _qprod):
-                        _c_prod = _produto_encontrado[0] if _produto_encontrado[0] else "S/Cód"
-                        _c_bar = _produto_encontrado[1] if _produto_encontrado[1] else "S/Barras"
+                        _c_prod = _produto_encontrado[0] if _produto_encontrado[0] and str(_produto_encontrado[0]).strip() else "S/Cód"
+                        _c_bar = _produto_encontrado[1] if _produto_encontrado[1] and str(_produto_encontrado[1]).strip() else "S/Barras"
                         _matches_rom.append(f"{_c_prod} | Barras: {_c_bar} | {_produto_encontrado[2]}")
                 if len(_matches_rom) == 1:
                     st.session_state[_prod_widget_key] = _matches_rom[0]
