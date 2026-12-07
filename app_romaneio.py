@@ -6438,7 +6438,7 @@ else:
                     "NF de B. ENTRADA",
                     options=[""] + opcoes_nf_entrada,
                     key=nf_key_bx,
-                    placeholder="Nenhuma nota disponível",
+                    placeholder=" ",
                 )
 
                 produtos_baixa = []
