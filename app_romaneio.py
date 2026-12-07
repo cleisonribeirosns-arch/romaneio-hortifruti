@@ -6394,8 +6394,8 @@ else:
             if len(resultados_prod_baixa) > 1:
                 st.selectbox(
                     "Produto",
-                    options=resultados_prod_baixa,
-                    format_func=_rotulo_produto_baixa,
+                    options=[None] + resultados_prod_baixa,
+                    format_func=lambda item: "" if item is None else _rotulo_produto_baixa(item),
                     key=chave_escolha_prod_baixa,
                     placeholder=" ",
                 )
