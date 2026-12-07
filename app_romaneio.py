@@ -4625,7 +4625,27 @@ else:
         buff.seek(0)
         return buff.getvalue()
 
-    if menu == "Troca por Troca de Avarias":
+    def gerar_identificador_numerico_curto(tabela):
+    """Gera um identificador numérico de seis dígitos que ainda não está em uso."""
+    colunas = {"romaneios": "numero_romaneio", "troca_avarias": "numero_controle"}
+    coluna = colunas.get(tabela)
+    if not coluna:
+        raise ValueError("Tabela de identificador inválida.")
+    conn, db_type = get_db_connection()
+    try:
+        cur = conn.cursor()
+        placeholder = "%s" if db_type == "postgres" else "?"
+        for _ in range(100):
+            numero = f"{uuid.uuid4().int % 1_000_000:06d}"
+            cur.execute(f"SELECT 1 FROM {tabela} WHERE {coluna} = {placeholder} LIMIT 1", (numero,))
+            if not cur.fetchone():
+                return numero
+        raise RuntimeError("Não foi possível gerar um número livre de seis dígitos.")
+    finally:
+        conn.close()
+
+
+if menu == "Troca por Troca de Avarias":
         _logo_troca = buscar_caminho_logo()
         _lc, _tc = st.columns([0.12, 3.88], vertical_alignment="center")
         with _lc:
@@ -4644,14 +4664,14 @@ else:
         try: data_troca = datetime.strptime(st.session_state[_date_key_t], "%d/%m/%Y").date()
         except Exception: data_troca = None
         chave_num_troca = f"troca_num_{sufixo_troca}"
-        if chave_num_troca not in st.session_state:
-            st.session_state[chave_num_troca] = datetime.now(ZoneInfo("America/Manaus")).strftime("%Y%m%d%H%M%S%f")
-        st.session_state[chave_num_troca] = re.sub(r"\D", "", str(st.session_state[chave_num_troca]))
+        if not re.fullmatch(r"\d{6}", str(st.session_state.get(chave_num_troca, ""))):
+            st.session_state[chave_num_troca] = gerar_identificador_numerico_curto("troca_avarias")
         def _sanitizar_numero_troca():
             st.session_state[chave_num_troca] = re.sub(r"\D", "", str(st.session_state.get(chave_num_troca, "")))
         numero_troca = st.text_input(
             "Número do Controle",
             key=chave_num_troca,
+            max_chars=6,
             on_change=_sanitizar_numero_troca,
         )
         setor_troca = st.text_input("Setor / Loja", value=str(loja_atual_usuario or ""), key=f"troca_setor_{sufixo_troca}")
@@ -4693,15 +4713,18 @@ else:
             _forn_sel = _forns_resultado_t[0]
             st.session_state[_kf] = _forn_sel
             st.session_state[_kfc] = str(_forn_sel[1] or "").strip()
-        else:
+        elif len(_forns_resultado_t) > 1:
             _forn_sel = st.selectbox(
                 "Resultado da pesquisa",
-                [None] + _forns_resultado_t,
-                format_func=lambda x: "" if x is None else f"{x[0]} | Código: {x[1] or ''}",
-                placeholder=" ",
+                _forns_resultado_t,
+                format_func=lambda x: f"{x[0]} | Código: {x[1] or ''}",
                 key=_kf,
                 on_change=_troca_forn_change,
             )
+        else:
+            _forn_sel = None
+            st.session_state[_kf] = None
+            st.session_state[_kfc] = ""
         if _kfc not in st.session_state:
             st.session_state[_kfc] = str(_forn_sel[1] or "").strip() if _forn_sel else ""
 
@@ -5015,10 +5038,8 @@ else:
             col1, col2, col3 = st.columns([1, 1, 1])
             with col1:
                 chave_num_rom = f"num_rom_auto_{k_suffix}"
-                if chave_num_rom not in st.session_state:
-                    st.session_state[chave_num_rom] = datetime.now(ZoneInfo("America/Manaus")).strftime("%Y%m%d%H%M%S")
-                else:
-                    st.session_state[chave_num_rom] = re.sub(r"\D", "", str(st.session_state[chave_num_rom]))
+                if not re.fullmatch(r"\d{6}", str(st.session_state.get(chave_num_rom, ""))):
+                    st.session_state[chave_num_rom] = gerar_identificador_numerico_curto("romaneios")
                 chave_widget_num_rom = f"num_rom_{k_suffix}"
                 st.session_state[chave_widget_num_rom] = st.session_state[chave_num_rom]
                 num_romaneio = st.text_input("Número do Romaneio (somente números)", disabled=True, key=chave_widget_num_rom)
