@@ -6355,68 +6355,13 @@ else:
                         st.session_state.pop(chave_campo, None)
                 st.session_state.pop(f"bx_file_{bx_suf}", None)
 
-            chave_busca_prod_baixa = f"bx_busca_prod_{bx_suf}"
-            chave_resultados_prod_baixa = f"bx_resultados_prod_{bx_suf}"
-            chave_escolha_prod_baixa = f"bx_resultado_prod_{bx_suf}"
-
-            def _confirmar_busca_prod_baixa():
-                consulta = str(st.session_state.get(chave_busca_prod_baixa, "") or "").strip()
-                resultados = buscar_produtos_para_selecao(opcoes_produtos_baixa, consulta)
-                st.session_state[chave_resultados_prod_baixa] = resultados
-                st.session_state[chave_escolha_prod_baixa] = None
-                if len(resultados) == 1:
-                    selecionados = st.session_state.get(chave_produtos_baixa, [])
-                    if resultados[0] not in selecionados:
-                        st.session_state[chave_produtos_baixa] = selecionados + [resultados[0]]
-                    st.session_state[chave_busca_prod_baixa] = ""
-                    st.session_state[chave_resultados_prod_baixa] = []
-
-            def _adicionar_escolha_prod_baixa():
-                escolhido = st.session_state.get(chave_escolha_prod_baixa)
-                selecionados = st.session_state.get(chave_produtos_baixa, [])
-                if escolhido is not None and escolhido not in selecionados:
-                    st.session_state[chave_produtos_baixa] = selecionados + [escolhido]
-                st.session_state[chave_busca_prod_baixa] = ""
-                st.session_state[chave_resultados_prod_baixa] = []
-                st.session_state[chave_escolha_prod_baixa] = None
-
-            def _remover_produto_baixa(produto):
-                selecionados = st.session_state.get(chave_produtos_baixa, [])
-                st.session_state[chave_produtos_baixa] = [item for item in selecionados if item != produto]
-
-            busca_prod_baixa = st.text_input(
-                "Produto Hortifrúti",
-                key=chave_busca_prod_baixa,
-                on_change=_confirmar_busca_prod_baixa,
-                placeholder="",
+            produtos_selecionados_baixa = st.multiselect(
+                "Produtos Hortifrúti",
+                options=opcoes_produtos_baixa,
+                format_func=_rotulo_produto_baixa,
+                key=chave_produtos_baixa,
+                placeholder=" ",
             )
-            resultados_prod_baixa = st.session_state.get(chave_resultados_prod_baixa, [])
-            if len(resultados_prod_baixa) > 1:
-                st.selectbox(
-                    "Produto",
-                    options=[None] + resultados_prod_baixa,
-                    format_func=lambda item: "" if item is None else _rotulo_produto_baixa(item),
-                    key=chave_escolha_prod_baixa,
-                    placeholder=" ",
-                )
-                st.button(
-                    "➕ Adicionar produto",
-                    key=f"bx_adicionar_prod_{bx_suf}",
-                    on_click=_adicionar_escolha_prod_baixa,
-                )
-            elif str(busca_prod_baixa or "").strip() and not resultados_prod_baixa:
-                st.caption("Nenhum produto encontrado.")
-
-            produtos_selecionados_baixa = list(st.session_state.get(chave_produtos_baixa, []))
-            for idx_prod_baixa, produto_baixa in enumerate(produtos_selecionados_baixa):
-                col_prod_baixa, col_remover_prod_baixa = st.columns([0.94, 0.06])
-                col_prod_baixa.write(_rotulo_produto_baixa(produto_baixa))
-                col_remover_prod_baixa.button(
-                    "✖",
-                    key=f"bx_remover_prod_{bx_suf}_{idx_prod_baixa}",
-                    on_click=_remover_produto_baixa,
-                    args=(produto_baixa,),
-                )
             produtos_baixa_textos = [_valor_produto_baixa(item) for item in produtos_selecionados_baixa]
             produtos_prev_key = f"bx_produtos_prev_{bx_suf}"
             produtos_previos = st.session_state.get(produtos_prev_key, [])
