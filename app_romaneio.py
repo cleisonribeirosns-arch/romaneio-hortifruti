@@ -4630,16 +4630,51 @@ else:
 
         _forns_t = carregar_fornecedores_cached()
         _kf = f"troca_forn_sel_{sufixo_troca}"; _kfc = f"troca_forn_cod_{sufixo_troca}"
+        _kq_forn_t = f"troca_forn_busca_{sufixo_troca}"
+        _kr_forn_t = f"troca_forn_resultado_{sufixo_troca}"
+        def _troca_forn_busca_enter():
+            _q = str(st.session_state.get(_kq_forn_t, "") or "").strip()
+            st.session_state[_kr_forn_t] = _q
+            st.session_state[_kf] = None
+            st.session_state[_kfc] = ""
         def _troca_forn_change():
-            _v = st.session_state.get(_kf); st.session_state[_kfc] = str(_v[1] or "") if _v else ""
-        _forn_sel = st.selectbox(
-            "Pesquisar fornecedor (nome ou código)",
-            [None] + list(_forns_t),
-            format_func=lambda x: "" if x is None else f"{x[0]} | {x[1] or ''}",
-            key=_kf, on_change=_troca_forn_change
+            _v = st.session_state.get(_kf)
+            st.session_state[_kfc] = str(_v[1] or "").strip() if _v else ""
+        st.text_input(
+            "Pesquisar fornecedor por código ou nome (Enter)",
+            key=_kq_forn_t,
+            placeholder="Digite o código completo ou parte do nome",
+            on_change=_troca_forn_busca_enter,
         )
-        if _kfc not in st.session_state: st.session_state[_kfc] = str(_forn_sel[1] or "") if _forn_sel else ""
-        # Nome e código ficam no próprio seletor; os valores seguem disponíveis para salvar.
+        _q_forn_t = str(st.session_state.get(_kr_forn_t, "") or "").strip()
+        if _q_forn_t:
+            if _q_forn_t.isdigit():
+                _forns_resultado_t = [f for f in _forns_t if str(f[1] or "").strip() == _q_forn_t]
+            else:
+                _q_norm_forn_t = _q_forn_t.casefold()
+                _forns_resultado_t = [
+                    f for f in _forns_t
+                    if _q_norm_forn_t in str(f[0] or "").casefold()
+                    or _q_norm_forn_t == str(f[1] or "").strip().casefold()
+                ]
+        else:
+            _forns_resultado_t = []
+        if _q_forn_t and not _forns_resultado_t:
+            st.info("Nenhum fornecedor encontrado para esse código ou nome.")
+        if len(_forns_resultado_t) == 1:
+            _forn_sel = _forns_resultado_t[0]
+            st.session_state[_kf] = _forn_sel
+            st.session_state[_kfc] = str(_forn_sel[1] or "").strip()
+        else:
+            _forn_sel = st.selectbox(
+                "Resultado da pesquisa",
+                [None] + _forns_resultado_t,
+                format_func=lambda x: "" if x is None else f"{x[0]} | Código: {x[1] or ''}",
+                key=_kf,
+                on_change=_troca_forn_change,
+            )
+        if _kfc not in st.session_state:
+            st.session_state[_kfc] = str(_forn_sel[1] or "").strip() if _forn_sel else ""
 
         st.markdown("### Produtos avariados para troca")
         _prods_t = carregar_produtos_cached()
