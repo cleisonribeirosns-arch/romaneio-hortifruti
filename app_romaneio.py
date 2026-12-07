@@ -611,7 +611,7 @@ st.markdown("""
     -webkit-text-fill-color: #ffffff !important;
   }
   /* Campo de data digitável da Troca: aplicar cor no input real */
-  input[aria-label="Data da Operação (DD/MM/AAAA)"],
+  input[aria-label="Data da Operação"],
   input[placeholder=""],
   .stApp input[aria-label*="Data da Operação"] {
     background: #343a40 !important; background-color: #343a40 !important;
@@ -4640,7 +4640,7 @@ else:
         if _date_key_t not in st.session_state: st.session_state[_date_key_t] = datetime.now(ZoneInfo("America/Manaus")).strftime("%d/%m/%Y")
         def _formatar_data_troca():
             st.session_state[_date_key_t] = _aplicar_mascara_data_str(st.session_state.get(_date_key_t, ""))
-        st.text_input("Data da Operação (DD/MM/AAAA)", key=_date_key_t, max_chars=10, placeholder="", on_change=_formatar_data_troca)
+        st.text_input("Data da Operação", key=_date_key_t, max_chars=10, placeholder="", on_change=_formatar_data_troca)
         try: data_troca = datetime.strptime(st.session_state[_date_key_t], "%d/%m/%Y").date()
         except Exception: data_troca = None
         chave_num_troca = f"troca_num_{sufixo_troca}"
@@ -4650,7 +4650,7 @@ else:
         def _sanitizar_numero_troca():
             st.session_state[chave_num_troca] = re.sub(r"\D", "", str(st.session_state.get(chave_num_troca, "")))
         numero_troca = st.text_input(
-            "Número do Controle (somente números)",
+            "Número do Controle",
             key=chave_num_troca,
             on_change=_sanitizar_numero_troca,
         )
@@ -4669,9 +4669,9 @@ else:
             _v = st.session_state.get(_kf)
             st.session_state[_kfc] = str(_v[1] or "").strip() if _v else ""
         st.text_input(
-            "Pesquisar fornecedor por código ou nome (Enter)",
+            "Pesquisar fornecedor por código ou nome",
             key=_kq_forn_t,
-            placeholder="Digite o código completo ou parte do nome",
+            placeholder="",
             on_change=_troca_forn_busca_enter,
         )
         _q_forn_t = str(st.session_state.get(_kr_forn_t, "") or "").strip()
@@ -4698,6 +4698,7 @@ else:
                 "Resultado da pesquisa",
                 [None] + _forns_resultado_t,
                 format_func=lambda x: "" if x is None else f"{x[0]} | Código: {x[1] or ''}",
+                placeholder=" ",
                 key=_kf,
                 on_change=_troca_forn_change,
             )
@@ -5048,9 +5049,9 @@ else:
                     st.session_state[f"sel_forn_{k_suffix}"] = ""
 
                 st.text_input(
-                    "Pesquisar fornecedor por código ou nome (Enter)",
+                    "Pesquisar fornecedor por código ou nome",
                     key=_forn_query_key,
-                    placeholder="Digite o código completo ou parte do nome",
+                    placeholder="",
                     on_change=confirmar_busca_fornecedor,
                 )
                 _forn_query = str(st.session_state.get(_forn_result_key, "") or "").strip()
