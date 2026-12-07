@@ -5043,7 +5043,7 @@ if menu == "Troca por Troca de Avarias":
                     st.session_state[chave_num_rom] = gerar_identificador_numerico_curto("romaneios")
                 chave_widget_num_rom = f"num_rom_{k_suffix}"
                 st.session_state[chave_widget_num_rom] = st.session_state[chave_num_rom]
-                num_romaneio = st.text_input("Número do Romaneio (somente números)", disabled=True, key=chave_widget_num_rom)
+                num_romaneio = st.text_input("Número do Romaneio", disabled=True, key=chave_widget_num_rom)
                 tipo_operacao = st.selectbox("Tipo de Operação", ["", "Compra", "Bonificação", "Transferência", "Transferência/Bonificação", "Troca por Troca"], index=0, key=f"tipo_op_{k_suffix}", placeholder="")
             with col2:
                 data_rec_val = seletor_data_unificado("Data do Recebimento", f"rec_{k_suffix}")
