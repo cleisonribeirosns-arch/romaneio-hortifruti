@@ -4645,7 +4645,7 @@ else:
         buff.seek(0)
         return buff.getvalue()
 
-if menu == "Troca por Troca de Avarias":
+    if menu == "Troca por Troca de Avarias":
         _logo_troca = buscar_caminho_logo()
         _lc, _tc = st.columns([0.12, 3.88], vertical_alignment="center")
         with _lc:
