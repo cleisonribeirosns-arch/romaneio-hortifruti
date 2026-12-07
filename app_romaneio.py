@@ -4643,7 +4643,16 @@ else:
         st.text_input("Data da Operação (DD/MM/AAAA)", key=_date_key_t, max_chars=10, placeholder="", on_change=_formatar_data_troca)
         try: data_troca = datetime.strptime(st.session_state[_date_key_t], "%d/%m/%Y").date()
         except Exception: data_troca = None
-        numero_troca = st.text_input("Número do Controle", value=f"AV-{datetime.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}", key=f"troca_num_{sufixo_troca}")
+        chave_num_troca = f"troca_num_{sufixo_troca}"
+        if chave_num_troca not in st.session_state:
+            st.session_state[chave_num_troca] = datetime.now(ZoneInfo("America/Manaus")).strftime("%Y%m%d%H%M%S%f")
+        def _sanitizar_numero_troca():
+            st.session_state[chave_num_troca] = re.sub(r"\\D", "", str(st.session_state.get(chave_num_troca, "")))
+        numero_troca = st.text_input(
+            "Número do Controle (somente números)",
+            key=chave_num_troca,
+            on_change=_sanitizar_numero_troca,
+        )
         setor_troca = st.text_input("Setor / Loja", value=str(loja_atual_usuario or ""), key=f"troca_setor_{sufixo_troca}")
 
         _forns_t = carregar_fornecedores_cached()
@@ -5003,10 +5012,12 @@ else:
         with st.expander("1. Cabeçalho do Recebimento", expanded=True):
             col1, col2, col3 = st.columns([1, 1, 1])
             with col1:
-                if f"num_rom_auto_{k_suffix}" not in st.session_state:
-                    data_hoje_str = datetime.now(ZoneInfo("America/Manaus")).strftime("%Y%m%d%H%M%S")
-                    st.session_state[f"num_rom_auto_{k_suffix}"] = f"ROM-{data_hoje_str}"
-                num_romaneio = st.text_input("Número do Romaneio", value=st.session_state[f"num_rom_auto_{k_suffix}"], disabled=True, key=f"num_rom_{k_suffix}")
+                chave_num_rom = f"num_rom_auto_{k_suffix}"
+                if chave_num_rom not in st.session_state:
+                    st.session_state[chave_num_rom] = datetime.now(ZoneInfo("America/Manaus")).strftime("%Y%m%d%H%M%S")
+                else:
+                    st.session_state[chave_num_rom] = re.sub(r"\\D", "", str(st.session_state[chave_num_rom]))
+                num_romaneio = st.text_input("Número do Romaneio (somente números)", value=st.session_state[chave_num_rom], disabled=True, key=f"num_rom_{k_suffix}")
                 tipo_operacao = st.selectbox("Tipo de Operação", ["", "Compra", "Bonificação", "Transferência", "Transferência/Bonificação", "Troca por Troca"], index=0, key=f"tipo_op_{k_suffix}", placeholder="")
             with col2:
                 data_rec_val = seletor_data_unificado("Data do Recebimento", f"rec_{k_suffix}")
