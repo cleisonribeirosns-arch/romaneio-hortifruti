@@ -4647,7 +4647,7 @@ else:
         if chave_num_troca not in st.session_state:
             st.session_state[chave_num_troca] = datetime.now(ZoneInfo("America/Manaus")).strftime("%Y%m%d%H%M%S%f")
         def _sanitizar_numero_troca():
-            st.session_state[chave_num_troca] = re.sub(r"\\D", "", str(st.session_state.get(chave_num_troca, "")))
+            st.session_state[chave_num_troca] = re.sub(r"\D", "", str(st.session_state.get(chave_num_troca, "")))
         numero_troca = st.text_input(
             "Número do Controle (somente números)",
             key=chave_num_troca,
@@ -5016,7 +5016,7 @@ else:
                 if chave_num_rom not in st.session_state:
                     st.session_state[chave_num_rom] = datetime.now(ZoneInfo("America/Manaus")).strftime("%Y%m%d%H%M%S")
                 else:
-                    st.session_state[chave_num_rom] = re.sub(r"\\D", "", str(st.session_state[chave_num_rom]))
+                    st.session_state[chave_num_rom] = re.sub(r"\D", "", str(st.session_state[chave_num_rom]))
                 num_romaneio = st.text_input("Número do Romaneio (somente números)", value=st.session_state[chave_num_rom], disabled=True, key=f"num_rom_{k_suffix}")
                 tipo_operacao = st.selectbox("Tipo de Operação", ["", "Compra", "Bonificação", "Transferência", "Transferência/Bonificação", "Troca por Troca"], index=0, key=f"tipo_op_{k_suffix}", placeholder="")
             with col2:
