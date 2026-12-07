@@ -2057,6 +2057,58 @@ def _codigos_barras_equivalentes(codigo_a, codigo_b):
     return bool(variantes_a & variantes_b)
 
 
+def _variantes_codigo_barras_busca(codigo):
+    texto = str(codigo or "").strip().lower()
+    if not texto:
+        return set()
+    variantes = {texto}
+    if texto.isdigit():
+        sem_zeros = texto.lstrip("0")
+        if sem_zeros:
+            variantes.add(sem_zeros)
+        if texto.endswith("00") and len(texto) > 2:
+            variantes.add(texto[:-2])
+    return variantes
+
+
+@st.cache_resource(show_spinner=False, max_entries=2)
+def _indice_busca_produtos_cached(produtos):
+    """Cria índices exatos reutilizáveis para um catálogo imutável."""
+    por_codigo = {}
+    por_barra = {}
+    por_descricao = {}
+    for indice, produto in enumerate(produtos):
+        codigo = str(produto[0] or "").strip().lower()
+        barra = str(produto[1] or "").strip().lower()
+        descricao = str(produto[2] or "").strip().lower()
+        if codigo:
+            por_codigo.setdefault(codigo, []).append(indice)
+        if descricao:
+            por_descricao.setdefault(descricao, []).append(indice)
+        for variante in _variantes_codigo_barras_busca(barra):
+            por_barra.setdefault(variante, []).append(indice)
+    return {
+        "produtos": produtos,
+        "codigo": {chave: tuple(valores) for chave, valores in por_codigo.items()},
+        "barra": {chave: tuple(valores) for chave, valores in por_barra.items()},
+        "descricao": {chave: tuple(valores) for chave, valores in por_descricao.items()},
+    }
+
+
+def buscar_produtos_exatos(produtos, consulta):
+    """Busca por código interno, barras equivalentes ou descrição exata."""
+    consulta_norm = str(consulta or "").strip().lower()
+    if not consulta_norm or not produtos:
+        return []
+    # Os registros são tuplas imutáveis; a chave evita reconstruir o índice a cada busca.
+    indice = _indice_busca_produtos_cached(tuple(produtos))
+    encontrados = set(indice["codigo"].get(consulta_norm, ()))
+    encontrados.update(indice["descricao"].get(consulta_norm, ()))
+    for variante in _variantes_codigo_barras_busca(consulta_norm):
+        encontrados.update(indice["barra"].get(variante, ()))
+    return [indice["produtos"][i] for i in sorted(encontrados)]
+
+
 @st.cache_data(ttl=300, show_spinner=False)
 def carregar_produtos_cached():
     produtos_excel = []
@@ -4592,14 +4644,7 @@ else:
             if _q_prod_t_btn:
                 st.session_state[f"troca_prod_search_result_{sufixo_troca}"] = _q_prod_t.strip()
             _query_t = str(st.session_state.get(f"troca_prod_search_result_{sufixo_troca}", "")).strip().lower()
-            _matches_t = []
-            if _query_t:
-                for _prod_t in _prods_t:
-                    _code_t = str(_prod_t[0] or "").strip().lower()
-                    _bar_t = str(_prod_t[1] or "").strip().lower()
-                    _desc_t = str(_prod_t[2] or "").strip().lower()
-                    if _query_t == _code_t or (_bar_t and _codigos_barras_equivalentes(_query_t, _bar_t)) or _query_t == _desc_t:
-                        _matches_t.append(_prod_t)
+            _matches_t = buscar_produtos_exatos(_prods_t, _query_t) if _query_t else []
             if len(_matches_t) == 1:
                 st.session_state[_kp] = _matches_t[0]
             elif _kp in st.session_state and st.session_state[_kp] not in _matches_t:
@@ -4972,12 +5017,10 @@ else:
                 _qprod = str(st.session_state.get(f"rom_prod_search_result_{k_suffix}_{i_suffix}", "")).strip().lower()
                 _matches_rom = []
                 if _qprod:
-                    for _lab in prod_nomes_keys:
-                        _code = str(_lab.split(" | ", 1)[0]).strip().lower()
-                        _bar = str(prod_bar_dict.get(_lab, "")).strip().lower()
-                        _desc = str(prod_dict[_lab][0] or "").strip().lower()
-                        if _qprod == _code or (_bar and _codigos_barras_equivalentes(_qprod, _bar)) or _qprod == _desc:
-                            _matches_rom.append(_lab)
+                    for _produto_encontrado in buscar_produtos_exatos(produtos_lista, _qprod):
+                        _c_prod = _produto_encontrado[0] if _produto_encontrado[0] else "S/Cód"
+                        _c_bar = _produto_encontrado[1] if _produto_encontrado[1] else "S/Barras"
+                        _matches_rom.append(f"{_c_prod} | Barras: {_c_bar} | {_produto_encontrado[2]}")
                 if len(_matches_rom) == 1:
                     st.session_state[_prod_widget_key] = _matches_rom[0]
                 elif _prod_widget_key in st.session_state and st.session_state[_prod_widget_key] not in _matches_rom:
