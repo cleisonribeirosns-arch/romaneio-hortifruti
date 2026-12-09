@@ -6653,23 +6653,26 @@ else:
                 # da tela) feitas com o número da NF de B. ENTRADA.
                 # Saldo Original = valor original cadastrado daquela NF de B. ENTRADA.
                 # Saldo = Saldo Original - Total utilizado.
-                dict_orig_nf_loja = {}
+                # A mesma NF de B. ENTRADA pode ter VÁRIAS linhas no cadastro (uma por produto/loja/data)
+                # e VÁRIAS baixas. Por isso: original = soma de todas as linhas cadastradas da NF;
+                # utilizado = soma de todas as baixas da NF (comparando o número já sem espaços).
                 dict_orig_nf_num = {}
                 if not df_todas_bonf.empty:
                     for _, r_bo in df_todas_bonf.iterrows():
                         num_bo = str(r_bo["numero_nota"]).strip()
-                        val_bo = float(r_bo["valor_bonificacao"] or 0.0)
-                        dict_orig_nf_loja[(_normalizar_chave_baixa(r_bo.get("loja", "")), num_bo)] = val_bo
-                        dict_orig_nf_num.setdefault(num_bo, val_bo)
+                        dict_orig_nf_num[num_bo] = dict_orig_nf_num.get(num_bo, 0.0) + float(r_bo["valor_bonificacao"] or 0.0)
+
+                dict_utilizado_nf_num = {}
+                if not df_baixar_hist.empty:
+                    for _, r_hx in df_baixar_hist.iterrows():
+                        num_hx = str(r_hx["nf_b_entrada"]).strip()
+                        dict_utilizado_nf_num[num_hx] = dict_utilizado_nf_num.get(num_hx, 0.0) + float(r_hx["valor_total_avaria"] or 0.0)
 
                 original_list, utilizado_calculado_list, saldo_calculado_list = [], [], []
                 for _, row_bx in df_display_plan.iterrows():
                     nf_ent_item = str(row_bx["nf_b_entrada"]).strip()
-                    v_utilizado = float(total_baixado_global_por_nf.get(nf_ent_item, 0.0))
-                    v_original = dict_orig_nf_loja.get(
-                        (_normalizar_chave_baixa(row_bx["loja_baixa"]), nf_ent_item),
-                        dict_orig_nf_num.get(nf_ent_item),
-                    )
+                    v_utilizado = float(dict_utilizado_nf_num.get(nf_ent_item, 0.0))
+                    v_original = dict_orig_nf_num.get(nf_ent_item)
                     original_list.append(v_original)
                     utilizado_calculado_list.append(v_utilizado)
                     saldo_calculado_list.append(max(0.0, v_original - v_utilizado) if v_original is not None else None)
