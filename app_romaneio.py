@@ -3202,15 +3202,19 @@ def gerar_pdf_baixas(df_baixas_data):
         Paragraph("Produto Hortifrúti", style_header_left),
         Paragraph("Qtd (kg/cx)", style_header_center),
         Paragraph("Valor Total Avaria (R$)", style_header_left),
-        Paragraph("Saldo", style_header_left),
-        Paragraph("Saldo Total Utilizado", style_header_left)
+        Paragraph("Saldo Original da NF", style_header_left),
+        Paragraph("Saldo Total Utilizado", style_header_left),
+        Paragraph("Saldo", style_header_left)
     ]]
     tot_val_avarias = 0.0
     for _, r in df_baixas_data.iterrows():
         v_av = float(r["valor_total_avaria"]) if r["valor_total_avaria"] else 0.0
         tot_val_avarias += v_av
-        s_nota = float(r.get("saldo_restante_calculado", r["saldo_restante_nota"])) if r["saldo_restante_nota"] else 0.0
-        s_util = float(r.get("saldo_total_utilizado", 0.0))
+        s_orig = r.get("saldo_original_nf")
+        s_nota = r.get("saldo_restante_calculado", r["saldo_restante_nota"])
+        s_util = float(r.get("saldo_total_utilizado", 0.0) or 0.0)
+        txt_orig = f"R$ {fmt_ptbr(float(s_orig), 2)}" if pd.notna(s_orig) else "—"
+        txt_saldo = f"R$ {fmt_ptbr(float(s_nota), 2)}" if pd.notna(s_nota) else "—"
         qtd_val = float(r["quantidade_kg_cx"]) if r["quantidade_kg_cx"] else 0.0
         table_content.append([
             Paragraph(str(r["loja_baixa"]), style_center),
@@ -3221,14 +3225,15 @@ def gerar_pdf_baixas(df_baixas_data):
             Paragraph(str(r["produto_hortifruti"]), style_left),
             Paragraph(fmt_ptbr(qtd_val, 3), style_center),
             Paragraph(f"R$ {fmt_ptbr(v_av, 2)}", style_left),
-            Paragraph(f"R$ {fmt_ptbr(s_nota, 2)}", style_left),
+            Paragraph(txt_orig, style_left),
             Paragraph(f"R$ {fmt_ptbr(s_util, 2)}", style_left),
+            Paragraph(txt_saldo, style_left),
         ])
-    baixas_table = Table(table_content, colWidths=[70, 95, 85, 75, 85, 120, 60, 85, 65, 52])
+    baixas_table = Table(table_content, colWidths=[58, 56, 66, 54, 62, 100, 46, 66, 66, 66, 66])
     baixas_table.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#2D3748")), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("GRID", (0, 0), (-1, -1), 0.5, colors.grey)]))
     story.append(baixas_table)
     story.append(Spacer(1, 10))
-    total_table = Table([[f"VALOR TOTAL DAS AVARIAS: R$ {fmt_ptbr(tot_val_avarias, 2)}"]], colWidths=[792])
+    total_table = Table([[f"VALOR TOTAL DAS AVARIAS: R$ {fmt_ptbr(tot_val_avarias, 2)}"]], colWidths=[706])
     total_table.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#1A202C")), ("TEXTCOLOR", (0, 0), (-1, -1), colors.whitesmoke), ("ALIGN", (0, 0), (-1, -1), "RIGHT"), ("FONTNAME", (0, 0), (-1, -1), "Helvetica-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 9)]))
     story.append(total_table)
     doc.build(story, onFirstPage=desenhar_fundo_pdf, onLaterPages=desenhar_fundo_pdf)
@@ -6627,10 +6632,11 @@ else:
             idx_filtro_bx = lista_lojas_filtro_bx.index(loja_atual_usuario)
 
         with st.expander("🔍 Filtros da Planilha de Baixas", expanded=True):
-            fb1, fb2, fb3 = st.columns(3)
+            fb1, fb2, fb3, fb4 = st.columns(4)
             with fb1: f_loja_bx = st.selectbox("Filtrar por Loja", options=lista_lojas_filtro_bx, index=idx_filtro_bx, placeholder="")
             with fb2: f_ref_bx = st.text_input("Filtrar por Ref. Bon.", value="", placeholder="")
-            with fb3: f_prod_bx = st.text_input("Filtrar por Produto", value="", placeholder="")
+            with fb3: f_nf_ent_bx = st.text_input("Filtrar por NF de B. ENTRADA", value="", placeholder="")
+            with fb4: f_prod_bx = st.text_input("Filtrar por Produto", value="", placeholder="")
 
         with spinner_supernova("Carregando tabela de baixas..."):
             df_bx_table = _carregar_baixas_avarias_cached().copy()
@@ -6638,26 +6644,37 @@ else:
         if not df_bx_table.empty:
             if f_loja_bx != "TODAS": df_bx_table = df_bx_table[df_bx_table["loja_baixa"] == f_loja_bx]
             if f_ref_bx.strip(): df_bx_table = df_bx_table[df_bx_table["ref_bon_transferen"].str.contains(f_ref_bx.strip(), case=False, na=False)]
+            if f_nf_ent_bx.strip(): df_bx_table = df_bx_table[df_bx_table["nf_b_entrada"].astype(str).str.contains(f_nf_ent_bx.strip(), case=False, na=False)]
             if f_prod_bx.strip(): df_bx_table = df_bx_table[df_bx_table["produto_hortifruti"].str.contains(f_prod_bx.strip(), case=False, na=False)]
 
             if not df_bx_table.empty:
                 df_display_plan = df_bx_table.copy()
-                total_utilizado_por_nf = total_baixado_por_nota
-                
-                saldo_atual_por_nf, utilizado_total_por_nf = {}, {}
-                for nf_ent_key, val_orig in dict_valor_orig_por_nf.items():
-                    v_bx_total = total_utilizado_por_nf.get(str(nf_ent_key).strip(), 0.0)
-                    utilizado_total_por_nf[str(nf_ent_key).strip()] = v_bx_total
-                    saldo_atual_por_nf[str(nf_ent_key).strip()] = max(0.0, float(val_orig) - v_bx_total)
+                # Total utilizado = soma de TODAS as baixas (histórico completo, sem os filtros
+                # da tela) feitas com o número da NF de B. ENTRADA.
+                # Saldo Original = valor original cadastrado daquela NF de B. ENTRADA.
+                # Saldo = Saldo Original - Total utilizado.
+                dict_orig_nf_loja = {}
+                dict_orig_nf_num = {}
+                if not df_todas_bonf.empty:
+                    for _, r_bo in df_todas_bonf.iterrows():
+                        num_bo = str(r_bo["numero_nota"]).strip()
+                        val_bo = float(r_bo["valor_bonificacao"] or 0.0)
+                        dict_orig_nf_loja[(_normalizar_chave_baixa(r_bo.get("loja", "")), num_bo)] = val_bo
+                        dict_orig_nf_num.setdefault(num_bo, val_bo)
 
-                saldo_calculado_list, utilizado_calculado_list = [], []
+                original_list, utilizado_calculado_list, saldo_calculado_list = [], [], []
                 for _, row_bx in df_display_plan.iterrows():
                     nf_ent_item = str(row_bx["nf_b_entrada"]).strip()
-                    v_utilizado = utilizado_total_por_nf.get(nf_ent_item, float(row_bx["valor_total_avaria"]))
+                    v_utilizado = float(total_baixado_global_por_nf.get(nf_ent_item, 0.0))
+                    v_original = dict_orig_nf_loja.get(
+                        (_normalizar_chave_baixa(row_bx["loja_baixa"]), nf_ent_item),
+                        dict_orig_nf_num.get(nf_ent_item),
+                    )
+                    original_list.append(v_original)
                     utilizado_calculado_list.append(v_utilizado)
-                    v_saldo_atual_nota = saldo_atual_por_nf.get(nf_ent_item, float(row_bx["saldo_restante_nota"]))
-                    saldo_calculado_list.append(v_saldo_atual_nota)
+                    saldo_calculado_list.append(max(0.0, v_original - v_utilizado) if v_original is not None else None)
 
+                df_display_plan["saldo_original_nf"] = original_list
                 df_display_plan["saldo_restante_calculado"] = saldo_calculado_list
                 df_display_plan["saldo_total_utilizado"] = utilizado_calculado_list
 
@@ -6672,7 +6689,8 @@ else:
 
                 df_tabela_exibicao = df_display_plan.copy()
                 df_tabela_exibicao["Anexo"] = df_tabela_exibicao.apply(lambda r: "📎 Disponível" if ((r.get("nf_baixa") and os.path.exists(str(r["nf_baixa"]))) or bool(r.get("tem_anexo"))) else "Sem Anexo", axis=1)
-                df_tabela_exibicao["Saldo"] = df_tabela_exibicao["saldo_restante_calculado"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
+                df_tabela_exibicao["Saldo Original da NF"] = df_tabela_exibicao["saldo_original_nf"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}" if pd.notna(x) else "—")
+                df_tabela_exibicao["Saldo"] = df_tabela_exibicao["saldo_restante_calculado"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}" if pd.notna(x) else "—")
                 df_tabela_exibicao["Saldo Total Utilizado"] = df_tabela_exibicao["saldo_total_utilizado"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
                 df_tabela_exibicao["Valor Total Avaria (R$)"] = df_tabela_exibicao["valor_total_avaria"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
                 df_tabela_exibicao["Qtd (kg/cx)"] = df_tabela_exibicao["quantidade_kg_cx"].apply(lambda x: fmt_ptbr(x, 3))
@@ -6682,7 +6700,7 @@ else:
                     "nf_b_entrada": "NF de B. ENTRADA", "produto_hortifruti": "Produto Hortifrúti",
                 })
 
-                cols_para_mostrar = ["LOJAS", "Data Baixa", "Ref. Bon.", "Anexo", "NF de B. ENTRADA", "Produto Hortifrúti", "Qtd (kg/cx)", "Valor Total Avaria (R$)", "Saldo", "Saldo Total Utilizado"]
+                cols_para_mostrar = ["LOJAS", "Data Baixa", "Ref. Bon.", "Anexo", "NF de B. ENTRADA", "Produto Hortifrúti", "Qtd (kg/cx)", "Valor Total Avaria (R$)", "Saldo Original da NF", "Saldo Total Utilizado", "Saldo"]
 
                 st.markdown("**Clique em qualquer linha da planilha abaixo para abrir instantaneamente o anexo correspondente:**")
                 evento_selecao = st.dataframe(
