@@ -1638,6 +1638,44 @@ def parse_float_ptbr(valor_str):
     except Exception:
         return 0.0
 
+def _r2(valor):
+    """Arredonda em centavos, evitando resíduos de ponto flutuante (ex.: 4207.159999999)."""
+    try:
+        return round(float(valor or 0.0) + 1e-9, 2)
+    except Exception:
+        return 0.0
+
+def saldo_real_nf_no_banco(conn, db_type, nf):
+    """Lê do banco, no momento da chamada, a situação real de uma NF de B. ENTRADA:
+    (valor original somado de todas as linhas, total das baixas, saldo, nota_cadastrada)."""
+    nf = str(nf or "").strip()
+    if not nf:
+        return 0.0, 0.0, 0.0, False
+    ph = "%s" if db_type == "postgres" else "?"
+    cur = conn.cursor()
+    cur.execute(
+        f"SELECT COALESCE(SUM(valor_bonificacao), 0), COUNT(*) FROM bonificacoes "
+        f"WHERE TRIM(numero_nota) = TRIM({ph}) AND LOWER(COALESCE(tipo_bonificacao, '')) NOT LIKE {ph}",
+        (nf, "%transfer%"),
+    )
+    r_o = cur.fetchone()
+    cur.execute(
+        f"SELECT COALESCE(SUM(valor_total_avaria), 0) FROM baixas_avarias WHERE TRIM(nf_b_entrada) = TRIM({ph})",
+        (nf,),
+    )
+    r_u = cur.fetchone()
+    orig = _r2(r_o[0]); usado = _r2(r_u[0])
+    return orig, usado, _r2(max(0.0, orig - usado)), bool(r_o[1])
+
+def status_nota_entrada(orig, usado, cadastrada=True):
+    if not cadastrada:
+        return "NF de entrada não encontrada no cadastro"
+    if _r2(orig - usado) <= 0:
+        return "Totalmente Utilizada"
+    if usado > 0:
+        return "Parcialmente Utilizada"
+    return "Disponível"
+
 def emitir_notificacao_desktop_web(titulo, mensagem):
     js_code = f"""
     <script>
@@ -6084,10 +6122,15 @@ else:
                                     if _campos_corrigidos_bonf
                                     else "• Nenhum campo diferente foi detectado."
                                 )
+                                _o_b, _u_b, _s_b, _c_b = saldo_real_nf_no_banco(conn_up_dir, db_t_upd, reg_obj_atual["numero_nota"])
                                 _msg_bonf_atualizada = (
                                     "📝 *CORREÇÃO DE BONIFICAÇÃO*\n"
                                     f"Nota fiscal: {reg_obj_atual['numero_nota']}\n"
                                     f"Campos corrigidos:\n{_lista_campos_corrigidos_bonf}\n"
+                                    f"Saldo original da nota (soma de todas as linhas): R$ {fmt_ptbr(_o_b, 2)}\n"
+                                    f"Total utilizado em baixas: R$ {fmt_ptbr(_u_b, 2)}\n"
+                                    f"Saldo disponível após a correção: R$ {fmt_ptbr(_s_b, 2)}\n"
+                                    f"Status da nota: {status_nota_entrada(_o_b, _u_b, _c_b)}\n"
                                     f"Data da correção: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y %H:%M:%S')}\n"
                                     f"Corrigido por: {user_info['nome']}"
                                 )
@@ -6166,17 +6209,23 @@ else:
             for (loja_nf, nf_e), val_bx in totais_por_nf.items():
                 chave_nf_loja = (_normalizar_chave_baixa(loja_nf), str(nf_e).strip())
                 total_baixado_por_nota[chave_nf_loja] = float(val_bx)
-            totais_globais_por_nf = df_baixar_hist.groupby("nf_b_entrada")["valor_total_avaria"].sum()
-            total_baixado_global_por_nf = {
-                str(nf_e).strip(): float(valor_baixado)
-                for nf_e, valor_baixado in totais_globais_por_nf.items()
-            }
+            for nf_e, valor_baixado in df_baixar_hist.groupby(df_baixar_hist["nf_b_entrada"].astype(str).str.strip())["valor_total_avaria"].sum().items():
+                total_baixado_global_por_nf[nf_e] = _r2(valor_baixado)
             
             for _, r_bx in df_baixar_hist.iterrows():
                 ref_transf_usada = str(r_bx["ref_bon_transferen"]).strip()
                 if ref_transf_usada:
                     loja_baixa_usada = _normalizar_chave_baixa(r_bx.get("loja_baixa", ""))
                     notas_transf_ja_utilizadas.add((loja_baixa_usada, ref_transf_usada))
+
+        # Valor original por NF = soma de TODAS as linhas cadastradas com aquele número (exceto transferências).
+        orig_por_nf = {}
+        if not df_todas_bonf.empty:
+            for _, r_o in df_todas_bonf.iterrows():
+                if _eh_nota_transferencia_baixa(str(r_o.get("tipo_bonificacao", "Bonificação"))):
+                    continue
+                k_o = str(r_o["numero_nota"]).strip()
+                orig_por_nf[k_o] = _r2(orig_por_nf.get(k_o, 0.0) + float(r_o["valor_bonificacao"] or 0.0))
 
         atualizacoes_status_bonf = []
         if not df_todas_bonf.empty:
@@ -6191,12 +6240,8 @@ else:
                     else:
                         novo_st_auto = "Disponível"
                 else:
-                    loja_nota_norm = _normalizar_chave_baixa(r_b.get("loja", ""))
-                    if loja_nota_norm == "loja2":
-                        baixado_b = total_baixado_global_por_nf.get(num_nf_b, 0.0)
-                    else:
-                        baixado_b = total_baixado_por_nota.get((loja_nota_norm, num_nf_b), 0.0)
-                    saldo_b = max(0.0, val_orig_b - baixado_b)
+                    baixado_b = total_baixado_global_por_nf.get(num_nf_b, 0.0)
+                    saldo_b = _r2(max(0.0, orig_por_nf.get(num_nf_b, val_orig_b) - baixado_b))
                     if saldo_b <= 0:
                         novo_st_auto = "Totalmente Utilizada"
                     elif baixado_b > 0:
@@ -6237,6 +6282,7 @@ else:
         notas_transf_ativa = []
         saldo_geral_somado_ativa = 0.0
 
+        nfs_ja_listadas = set()
         if not df_todas_bonf.empty:
             for _, r_bonf in df_todas_bonf.iterrows():
                 num_nf_ent = str(r_bonf["numero_nota"]).strip()
@@ -6257,12 +6303,14 @@ else:
                         item_dict["saldo_restante"] = val_original
                         notas_transf_ativa.append(item_dict)
                 else:
-                    loja_nota_norm = _normalizar_chave_baixa(loja_reg)
-                    if loja_nota_norm == "loja2":
-                        ja_baixado = total_baixado_global_por_nf.get(num_nf_ent, 0.0)
-                    else:
-                        ja_baixado = total_baixado_por_nota.get((loja_nota_norm, num_nf_ent), 0.0)
-                    saldo_restante_nota = max(0.0, val_original - ja_baixado)
+                    # A mesma NF pode ter várias linhas: lista 1 vez, com o original somado e o total baixado da NF.
+                    if num_nf_ent in nfs_ja_listadas:
+                        continue
+                    nfs_ja_listadas.add(num_nf_ent)
+                    val_original = orig_por_nf.get(num_nf_ent, val_original)
+                    item_dict["valor_original"] = val_original
+                    ja_baixado = total_baixado_global_por_nf.get(num_nf_ent, 0.0)
+                    saldo_restante_nota = _r2(max(0.0, val_original - ja_baixado))
                     
                     if saldo_restante_nota > 0:
                         item_dict["saldo_restante"] = saldo_restante_nota
@@ -6497,7 +6545,7 @@ else:
                                     b64_nf_baixa = base64.b64encode(bytes_baixa).decode("utf-8")
 
                                 saldo_disponivel_da_nota_referenciada = float(nota_selecionada_dict["saldo_restante"]) if not nota_selecionada_dict.get("sem_vinculo") else 0.0
-                                novo_saldo_restante_nota = max(0.0, saldo_disponivel_da_nota_referenciada - valor_total_baixa) if not nota_selecionada_dict.get("sem_vinculo") else 0.0
+                                novo_saldo_restante_nota = _r2(max(0.0, saldo_disponivel_da_nota_referenciada - valor_total_baixa)) if not nota_selecionada_dict.get("sem_vinculo") else 0.0
                                 conn_ins, db_tins = get_db_connection()
                                 try:
                                     cursor_ins = conn_ins.cursor()
@@ -6656,17 +6704,8 @@ else:
                 # A mesma NF de B. ENTRADA pode ter VÁRIAS linhas no cadastro (uma por produto/loja/data)
                 # e VÁRIAS baixas. Por isso: original = soma de todas as linhas cadastradas da NF;
                 # utilizado = soma de todas as baixas da NF (comparando o número já sem espaços).
-                dict_orig_nf_num = {}
-                if not df_todas_bonf.empty:
-                    for _, r_bo in df_todas_bonf.iterrows():
-                        num_bo = str(r_bo["numero_nota"]).strip()
-                        dict_orig_nf_num[num_bo] = dict_orig_nf_num.get(num_bo, 0.0) + float(r_bo["valor_bonificacao"] or 0.0)
-
-                dict_utilizado_nf_num = {}
-                if not df_baixar_hist.empty:
-                    for _, r_hx in df_baixar_hist.iterrows():
-                        num_hx = str(r_hx["nf_b_entrada"]).strip()
-                        dict_utilizado_nf_num[num_hx] = dict_utilizado_nf_num.get(num_hx, 0.0) + float(r_hx["valor_total_avaria"] or 0.0)
+                dict_orig_nf_num = orig_por_nf
+                dict_utilizado_nf_num = total_baixado_global_por_nf
 
                 original_list, utilizado_calculado_list, saldo_calculado_list = [], [], []
                 for _, row_bx in df_display_plan.iterrows():
@@ -6675,7 +6714,7 @@ else:
                     v_original = dict_orig_nf_num.get(nf_ent_item)
                     original_list.append(v_original)
                     utilizado_calculado_list.append(v_utilizado)
-                    saldo_calculado_list.append(max(0.0, v_original - v_utilizado) if v_original is not None else None)
+                    saldo_calculado_list.append(_r2(max(0.0, v_original - v_utilizado)) if v_original is not None else None)
 
                 df_display_plan["saldo_original_nf"] = original_list
                 df_display_plan["saldo_restante_calculado"] = saldo_calculado_list
@@ -6787,14 +6826,16 @@ else:
                                             b64_nf_bx_ed = base64.b64encode(bytes_bx_up).decode("utf-8")
 
                                         nf_ent_ed_limpa = str(nova_nf_b_entrada).strip()
-                                        chave_nf_ed = (_normalizar_chave_baixa(nova_loja_bx), nf_ent_ed_limpa)
-                                        val_orig_ed = float(dict_valor_orig_por_nf.get(chave_nf_ed, 0.0))
-                                        ja_baixado_ed = float(total_baixado_por_nota.get((_normalizar_chave_baixa(reg_bx_atual["loja_baixa"]), nf_ent_ed_limpa), 0.0))
-                                        if nf_ent_ed_limpa == str(reg_bx_atual["nf_b_entrada"]).strip():
+                                        nf_ent_ant_limpa = str(reg_bx_atual["nf_b_entrada"]).strip()
+                                        v_f_ed = _r2(v_f_ed)
+                                        val_orig_ed = float(orig_por_nf.get(nf_ent_ed_limpa, 0.0))
+                                        ja_baixado_ed = float(total_baixado_global_por_nf.get(nf_ent_ed_limpa, 0.0))
+                                        if nf_ent_ed_limpa == nf_ent_ant_limpa:
+                                            # tira o valor antigo desta baixa antes de somar o valor novo
                                             ja_baixado_ed = max(0.0, ja_baixado_ed - float(reg_bx_atual["valor_total_avaria"]))
 
-                                        novo_saldo_restante_ed = max(0.0, val_orig_ed - (ja_baixado_ed + v_f_ed))
-                                        saldo_disp_edit = max(0.0, float(saldo_geral_somado_ativa) + float(reg_bx_atual["valor_total_avaria"]) - v_f_ed)
+                                        novo_saldo_restante_ed = _r2(max(0.0, val_orig_ed - (ja_baixado_ed + v_f_ed)))
+                                        saldo_disp_edit = _r2(max(0.0, val_orig_ed - ja_baixado_ed))
 
                                         reg_id_bx = int(id_bx_atual) if db_t_upbx == "postgres" else id_bx_atual
                                         cur_up_bx = conn_up_bx.cursor()
@@ -6848,6 +6889,13 @@ else:
                                                 bytes_bx_up,
                                                 getattr(novo_anexo_bx_up, "type", None),
                                             )
+                                        # Situação REAL depois do commit, lida direto do banco
+                                        _orig_real, _usado_real, _saldo_real, _cad_real = saldo_real_nf_no_banco(conn_up_bx, db_t_upbx, nf_ent_ed_limpa)
+                                        _status_real = status_nota_entrada(_orig_real, _usado_real, _cad_real)
+                                        _linha_nf_anterior_saldo = ""
+                                        if nf_ent_ant_limpa != nf_ent_ed_limpa:
+                                            _o2, _u2, _s2, _c2 = saldo_real_nf_no_banco(conn_up_bx, db_t_upbx, nf_ent_ant_limpa)
+                                            _linha_nf_anterior_saldo = f"Saldo da nota anterior ({nf_ent_ant_limpa}) após a edição: R$ {fmt_ptbr(_s2, 2)}\n"
                                         _msg_baixa_atualizada = (
                                             "✏️ *ATUALIZAÇÃO DE BAIXA DE AVARIA*\n"
                                             f"Nota de transferência de bonificação utilizada: {novo_ref_bx}\n"
@@ -6855,9 +6903,13 @@ else:
                                             f"Nota de entrada de bonificação atual: {nf_ent_ed_limpa}\n"
                                             f"Loja: {nova_loja_bx}\nProduto: {novo_prod_bx}\n"
                                             f"Quantidade: {fmt_ptbr(q_f_ed, 3)} kg/cx\n"
-                                            f"Valor utilizado do saldo: R$ {fmt_ptbr(v_f_ed, 2)}\n"
-                                            f"Saldo disponível após o uso: R$ {fmt_ptbr(novo_saldo_restante_ed, 2)}\n"
-                                            f"Status da nota de entrada: {'Totalmente Utilizada' if novo_saldo_restante_ed <= 0 else 'Parcialmente Utilizada'}\n"
+                                            f"Valor anterior desta baixa: R$ {fmt_ptbr(reg_bx_atual['valor_total_avaria'], 2)}\n"
+                                            f"Valor utilizado do saldo (novo): R$ {fmt_ptbr(v_f_ed, 2)}\n"
+                                            f"Saldo original da nota {nf_ent_ed_limpa}: R$ {fmt_ptbr(_orig_real, 2)}\n"
+                                            f"Total utilizado da nota (todas as baixas): R$ {fmt_ptbr(_usado_real, 2)}\n"
+                                            f"Saldo disponível após a edição: R$ {fmt_ptbr(_saldo_real, 2)}\n"
+                                            f"{_linha_nf_anterior_saldo}"
+                                            f"Status da nota de entrada: {_status_real}\n"
                                             f"Data da atualização: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y %H:%M:%S')}\n"
                                             f"Atualizado por: {user_info['nome']}"
                                         )
