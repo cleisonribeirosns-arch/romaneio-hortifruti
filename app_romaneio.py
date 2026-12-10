@@ -6682,10 +6682,17 @@ else:
                 tot_b = _r2(df_conf_b["valor_total_avaria"].sum()) if not df_conf_b.empty else 0.0
                 st.markdown(f"**Cadastro da NF ({len(df_conf_o)} linha(s)) — soma original: R$ {fmt_ptbr(tot_o, 2)}**")
                 if not df_conf_o.empty:
-                    st.dataframe(df_conf_o[["id", "loja", "tipo_bonificacao", "produto_hortifruti", "valor_bonificacao", "status"]], use_container_width=True, hide_index=True)
+                    df_conf_o_show = df_conf_o[["id", "loja", "tipo_bonificacao", "produto_hortifruti", "valor_bonificacao", "status"]].copy()
+                    df_conf_o_show["valor_bonificacao"] = df_conf_o_show["valor_bonificacao"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
+                    df_conf_o_show = df_conf_o_show.rename(columns={"valor_bonificacao": "Valor Bonificação (R$)"})
+                    st.dataframe(df_conf_o_show, use_container_width=True, hide_index=True)
                 st.markdown(f"**Baixas da NF ({len(df_conf_b)} registro(s)) — soma utilizada: R$ {fmt_ptbr(tot_b, 2)}**")
                 if not df_conf_b.empty:
-                    st.dataframe(df_conf_b[["id", "loja_baixa", "data_baixa", "produto_hortifruti", "quantidade_kg_cx", "valor_total_avaria"]], use_container_width=True, hide_index=True)
+                    df_conf_b_show = df_conf_b[["id", "loja_baixa", "data_baixa", "produto_hortifruti", "quantidade_kg_cx", "valor_total_avaria"]].copy()
+                    df_conf_b_show["quantidade_kg_cx"] = df_conf_b_show["quantidade_kg_cx"].apply(lambda x: fmt_ptbr(x, 3))
+                    df_conf_b_show["valor_total_avaria"] = df_conf_b_show["valor_total_avaria"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
+                    df_conf_b_show = df_conf_b_show.rename(columns={"valor_total_avaria": "Valor Total Avaria (R$)", "quantidade_kg_cx": "Qtd (kg/cx)"})
+                    st.dataframe(df_conf_b_show, use_container_width=True, hide_index=True)
                 st.markdown(f"**Saldo = R$ {fmt_ptbr(tot_o, 2)} − R$ {fmt_ptbr(tot_b, 2)} = R$ {fmt_ptbr(_r2(max(0.0, tot_o - tot_b)), 2)}**")
 
         st.markdown("---")
