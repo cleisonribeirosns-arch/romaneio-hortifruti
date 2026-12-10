@@ -758,6 +758,33 @@ def _obter_urls_postgres():
     return neon_url, supabase_url
 
 
+import threading as _threading
+import functools as _functools
+
+# Estado compartilhado entre TODAS as sessões do servidor (não é session_state).
+_CB = {"neon_ate": 0.0, "sup_pronto_ate": 0.0}          # disjuntor do Neon / preparo da reserva
+_ESTADO_DADOS = {"ultimo_ok": {}, "desatualizado": {}}  # últimas leituras boas e o que está sendo exibido "velho"
+_FILA_CHAT = {"itens": [], "lock": _threading.Lock(), "ultima_falha": 0.0}
+
+
+def _fallback_ultimo_valor_bom(func):
+    """Se o banco falhar ao recarregar, devolve a última leitura boa em vez de derrubar a tela."""
+    @_functools.wraps(func)
+    def _wrapper(*args, **kwargs):
+        chave = (func.__name__, repr(args), repr(sorted(kwargs.items())))
+        try:
+            resultado = func(*args, **kwargs)
+            _ESTADO_DADOS["ultimo_ok"][chave] = resultado
+            _ESTADO_DADOS["desatualizado"].pop(chave, None)
+            return resultado
+        except Exception:
+            if chave in _ESTADO_DADOS["ultimo_ok"]:
+                _ESTADO_DADOS["desatualizado"][chave] = time_module.time()
+                return _ESTADO_DADOS["ultimo_ok"][chave]
+            raise
+    return _wrapper
+
+
 def _conectar_pg_direto(url, timeout=15, tentativas=2):
     ultimo_erro = None
     for _ in range(tentativas):
@@ -1496,7 +1523,12 @@ def get_db_connection(ping_only=False):
     if neon_url:
         erro_neon = None
         try:
-            conn_neon = _conectar_pg_direto(neon_url, timeout=18, tentativas=2)
+            # Disjuntor: se o Neon falhou há pouco, vai direto para a reserva (não trava a tela esperando de novo).
+            if supabase_url and time_module.time() < _CB["neon_ate"]:
+                raise RuntimeError("Neon em pausa temporária após falha recente; usando reserva.")
+            conn_neon = _conectar_pg_direto(neon_url, timeout=12, tentativas=1)
+            _CB["neon_ate"] = 0.0
+            _CB["sup_pronto_ate"] = 0.0
             st.session_state["_banco_ativo_modo"] = "Neon (Principal)"
             if not ping_only and supabase_url:
                 _agora_sync = time_module.time()
@@ -1515,14 +1547,19 @@ def get_db_connection(ping_only=False):
             return _ConnContingenciaWrapper(conn_neon, em_contingencia=False), "postgres"
         except Exception as e_neon:
             erro_neon = e_neon
+            if supabase_url and "pausa temporária" not in str(e_neon):
+                _CB["neon_ate"] = time_module.time() + 30
 
         if supabase_url:
             try:
-                conn_sup = _conectar_pg_direto(supabase_url, timeout=18, tentativas=2)
-                _garantir_schema_postgres(conn_sup)
-                _garantir_tabelas_controle_contingencia(conn_sup)
-                conn_sup.commit()
-                st.cache_data.clear()
+                conn_sup = _conectar_pg_direto(supabase_url, timeout=12, tentativas=2)
+                # Schema e limpeza de cache só uma vez a cada 10 min (antes rodava em TODA conexão).
+                if time_module.time() >= _CB["sup_pronto_ate"]:
+                    _garantir_schema_postgres(conn_sup)
+                    _garantir_tabelas_controle_contingencia(conn_sup)
+                    conn_sup.commit()
+                    st.cache_data.clear()
+                    _CB["sup_pronto_ate"] = time_module.time() + 600
                 st.session_state["_banco_ativo_modo"] = "Supabase (Contingência Ativa)"
                 if not ping_only:
                     st.warning("⚠️ Neon indisponível no momento. Modo contingência ativado no Supabase — tudo que for salvo será sincronizado automaticamente para o Neon assim que ele voltar.")
@@ -1849,7 +1886,7 @@ def enviar_notificacao_google_chat_webhook_teste(mensagem, thread_key=None):
             headers={"Content-Type": "application/json; charset=UTF-8"},
             method="POST",
         )
-        with urlopen(requisicao, timeout=20) as resposta:
+        with urlopen(requisicao, timeout=10) as resposta:
             return 200 <= resposta.status < 300
     except Exception as erro:
         print(f"GOOGLE CHAT TESTE ERRO: {type(erro).__name__}: {erro}")
@@ -1925,9 +1962,47 @@ def enviar_notificacao_google_chat_oficial(mensagem, thread_key=None):
         print(f"GOOGLE CHAT API ERRO INESPERADO: {type(erro).__name__}: {erro}")
         return False
 
+def _descarregar_fila_chat(max_itens=2):
+    """Tenta reenviar mensagens que ficaram pendentes por falha de internet/Chat."""
+    agora = time_module.time()
+    with _FILA_CHAT["lock"]:
+        if not _FILA_CHAT["itens"] or (agora - _FILA_CHAT["ultima_falha"]) < 60:
+            return
+        pendentes = list(_FILA_CHAT["itens"][:max_itens])
+    for item in pendentes:
+        ok = False
+        try:
+            ok = enviar_notificacao_google_chat_webhook_teste(item["msg"], thread_key=item["thread"])
+        except Exception:
+            ok = False
+        with _FILA_CHAT["lock"]:
+            if ok and item in _FILA_CHAT["itens"]:
+                _FILA_CHAT["itens"].remove(item)
+            elif not ok:
+                item["tentativas"] += 1
+                _FILA_CHAT["ultima_falha"] = time_module.time()
+                if item["tentativas"] >= 5 or (time_module.time() - item["ts"]) > 6 * 3600:
+                    if item in _FILA_CHAT["itens"]:
+                        _FILA_CHAT["itens"].remove(item)
+                break
+
+
 def enviar_notificacao_google_chat(mensagem, thread_key=None):
-    """Mantém operações reais no webhook de teste até a migração ser solicitada."""
-    return enviar_notificacao_google_chat_webhook_teste(mensagem, thread_key=thread_key)
+    """Mantém operações reais no webhook de teste até a migração ser solicitada.
+    Se o envio falhar, a mensagem fica em fila e é reenviada automaticamente (em ordem) quando a conexão voltar."""
+    _descarregar_fila_chat()
+    agora = time_module.time()
+    ok = False
+    if (agora - _FILA_CHAT["ultima_falha"]) >= 20:   # falhou há instantes: não trava a tela tentando de novo
+        try:
+            ok = enviar_notificacao_google_chat_webhook_teste(mensagem, thread_key=thread_key)
+        except Exception:
+            ok = False
+    if not ok:
+        with _FILA_CHAT["lock"]:
+            _FILA_CHAT["ultima_falha"] = time_module.time()
+            _FILA_CHAT["itens"].append({"msg": mensagem, "thread": thread_key, "tentativas": 1, "ts": time_module.time()})
+    return ok
 
 
 def criar_espaco_google_chat_api(nome_espaco, request_id):
@@ -2368,6 +2443,7 @@ def carregar_fornecedores_cached():
     return sorted(unicos.values(), key=lambda f: str(f[0]).casefold())
 
 @st.cache_data(ttl=120, show_spinner=False)
+@_fallback_ultimo_valor_bom
 def _carregar_romaneios_e_totais_cached():
     conn, _ = get_db_connection()
     try:
@@ -2378,6 +2454,7 @@ def _carregar_romaneios_e_totais_cached():
         conn.close()
 
 @st.cache_data(ttl=120, show_spinner=False)
+@_fallback_ultimo_valor_bom
 def _carregar_bonificacoes_cached():
     conn, _ = get_db_connection()
     try:
@@ -2386,6 +2463,7 @@ def _carregar_bonificacoes_cached():
         conn.close()
 
 @st.cache_data(ttl=120, show_spinner=False)
+@_fallback_ultimo_valor_bom
 def _carregar_baixas_avarias_cached():
     conn, _ = get_db_connection()
     try:
@@ -2394,6 +2472,7 @@ def _carregar_baixas_avarias_cached():
         conn.close()
 
 @st.cache_data(ttl=90, show_spinner=False)
+@_fallback_ultimo_valor_bom
 def _carregar_dados_baixa_operacional_cached():
     conn, _ = get_db_connection()
     try:
@@ -2411,6 +2490,7 @@ def _carregar_dados_baixa_operacional_cached():
 
 
 @st.cache_data(ttl=120, show_spinner=False)
+@_fallback_ultimo_valor_bom
 def _carregar_dados_bi_cached():
     conn, _ = get_db_connection()
     try:
@@ -4226,6 +4306,10 @@ else:
         f"<span style='background:{cor_bd_badge};color:#fff;padding:2px 8px;border-radius:10px;font-size:13px;'>🗄️ {modo_bd_atual}</span>",
         unsafe_allow_html=True,
     )
+    if _ESTADO_DADOS["desatualizado"]:
+        st.warning("📡 Sem conexão com o banco no momento: exibindo os dados da última leitura. Salvar novos registros pode falhar até a conexão voltar.")
+    if _FILA_CHAT["itens"]:
+        st.info(f"✉️ {len(_FILA_CHAT['itens'])} notificação(ões) do Google Chat aguardando reenvio automático.")
     qtd_sync_recente = st.session_state.pop("_qtd_ultima_sincronizacao", 0)
     if qtd_sync_recente > 0:
         st.success(f"🔄 {qtd_sync_recente} registro(s) salvos na contingência (Supabase) foram sincronizados automaticamente para o Neon!")
