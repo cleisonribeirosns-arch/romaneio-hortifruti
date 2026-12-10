@@ -1652,7 +1652,19 @@ def gerar_identificador_numerico_curto(tabela):
         conn.close()
 
 
+# Expediente: seg-sex, das 06:00 às 18:00 (Manaus). Nesse período o próprio uso mantém o banco acordado,
+# então o ping só atua FORA do expediente (noites e fins de semana).
+HORA_INICIO_EXPEDIENTE = 6
+HORA_FIM_EXPEDIENTE = 18
+
+def _em_horario_de_expediente():
+    agora_mn = datetime.now(ZoneInfo("America/Manaus"))
+    return agora_mn.weekday() < 5 and HORA_INICIO_EXPEDIENTE <= agora_mn.hour < HORA_FIM_EXPEDIENTE
+
 if st.query_params.get("ping") == "1":
+    if st.query_params.get("forcar") != "1" and _em_horario_de_expediente():
+        st.write("OK - em horário de expediente (seg-sex 06:00-18:00, Manaus). Ping não necessário, o uso mantém o banco ativo.")
+        st.stop()
     try:
         _, _db_t = executar_keep_alive_banco()
         st.write(f"OK - keep-alive & sync ativo ({_db_t})")
