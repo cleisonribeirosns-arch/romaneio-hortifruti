@@ -1676,6 +1676,65 @@ def status_nota_entrada(orig, usado, cadastrada=True):
         return "Parcialmente Utilizada"
     return "Disponível"
 
+_EMOJIS_HORTIFRUTI = [
+    (r"\bBATATA\s+DOCE", "🍠"), (r"\bBATATA", "🥔"),
+    (r"\bABACAXI", "🍍"), (r"\bBANANA", "🍌"), (r"\bMACAS?\b|\bMACA\s+(?!XEIRA)", "🍎"),
+    (r"\bLARANJA", "🍊"), (r"\bTANGERINA|\bPONKAN|\bMEXERICA", "🍊"), (r"\bLIMAO|\bLIMA\b", "🍋"),
+    (r"\bMELANCIA", "🍉"), (r"\bMELAO", "🍈"), (r"\bUVA", "🍇"), (r"\bMORANGO", "🍓"),
+    (r"\bPERA\b|\bPERAS\b", "🍐"), (r"\bPESSEGO|\bNECTARINA", "🍑"), (r"\bCEREJA", "🍒"),
+    (r"\bKIWI", "🥝"), (r"\bCOCO", "🥥"), (r"\bABACATE", "🥑"), (r"\bMANGA\b", "🥭"),
+    (r"\bTOMATE", "🍅"), (r"\bCENOURA", "🥕"), (r"\bCEBOLA", "🧅"), (r"\bALHO\b", "🧄"),
+    (r"\bPIMENTAO", "🫑"), (r"\bPIMENTA", "🌶️"), (r"\bPEPINO", "🥒"), (r"\bBROCOLIS|\bBROCOLI", "🥦"),
+    (r"\bALFACE|\bCOUVE|\bREPOLHO|\bRUCULA|\bAGRIAO", "🥬"), (r"\bMILHO", "🌽"),
+    (r"\bBERINJELA", "🍆"), (r"\bCOGUMELO|\bCHAMPIGNON", "🍄"), (r"\bABOBORA", "🎃"),
+    (r"\bAMENDOIM", "🥜"),
+]
+
+def rotulo_produto_chat(nome):
+    """Coloca o emoji do hortifrúti na frente do nome, se existir um. Sem emoji, devolve o nome como veio."""
+    nome = str(nome or "").strip()
+    if not nome:
+        return nome
+    try:
+        import unicodedata, re as _re
+        norm = unicodedata.normalize("NFKD", nome).encode("ascii", "ignore").decode("ascii").upper()
+        for padrao, emoji in _EMOJIS_HORTIFRUTI:
+            if _re.search(padrao, norm):
+                return f"{emoji} {nome}"
+    except Exception:
+        pass
+    return nome
+
+def emoji_status_nota(status):
+    st_norm = str(status or "").strip().lower()
+    if st_norm.startswith("totalmente"):
+        return "🔴"
+    if st_norm.startswith("parcialmente"):
+        return "🟡"
+    if st_norm.startswith("dispon"):
+        return "🟢"
+    return "⚪"
+
+def bloco_saldo_chat(titulo_saldo, orig, usado, cadastrada=True):
+    """Semáforo do saldo: 🟢 saldo = valor original | 🟡 parcialmente utilizada | 🔴 saldo zerado (+ ✅ tratativa finalizada)."""
+    orig = _r2(orig); usado = _r2(usado)
+    saldo = _r2(max(0.0, orig - usado))
+    if not cadastrada:
+        return f"⚪ Status da nota de entrada: NF de entrada não encontrada no cadastro"
+    if saldo <= 0:
+        emoji, status = "🔴", "Totalmente Utilizada"
+    elif usado <= 0:
+        emoji, status = "🟢", "Disponível"
+    else:
+        emoji, status = "🟡", "Parcialmente Utilizada"
+    txt = (
+        f"{emoji} {titulo_saldo}: R$ {fmt_ptbr(saldo, 2)} (de R$ {fmt_ptbr(orig, 2)})\n"
+        f"{emoji} Status da nota de entrada: {status}"
+    )
+    if status == "Totalmente Utilizada":
+        txt += "\n✅ Tratativa finalizada — saldo zerado"
+    return txt
+
 def emitir_notificacao_desktop_web(titulo, mensagem):
     js_code = f"""
     <script>
@@ -5419,7 +5478,7 @@ else:
                             f"Conferente: {user_info['nome']}\n"
                             f"Data de recebimento: {data_rec_str}\n"
                             f"Itens: {len(itens_romaneio_chat)}\n"
-                            f"Primeiro item: {primeiro_item_chat}"
+                            f"Primeiro item: {rotulo_produto_chat(primeiro_item_chat)}"
                         )
                         if links_anexos_drive_rom:
                             mensagem_romaneio_chat += "\n\n📎 Anexos da operação no Drive:\n" + "\n".join(links_anexos_drive_rom)
@@ -5849,7 +5908,7 @@ else:
                         st.error("O valor da bonificação deve ser maior que zero.")
                     else:
                         produtos_bonf_texto = "; ".join(prod_bonf)
-                        produtos_bonf_chat = "\n".join(f"• {produto}" for produto in prod_bonf)
+                        produtos_bonf_chat = "\n".join(f"• {rotulo_produto_chat(produto)}" for produto in prod_bonf)
                         with spinner_supernova("Salvando bonificação e blindando anexo..."):
 
                             path_anexo_bonf = ""
@@ -5889,7 +5948,7 @@ else:
                                     f"Loja: {loja_bonf}\n"
                                     f"Produtos:\n{produtos_bonf_chat}\n"
                                     f"Valor: R$ {fmt_ptbr(valor_bonf_val, 2)}\n"
-                                    f"Status: {status_bonf}\n"
+                                    f"{emoji_status_nota(status_bonf)} Status: {status_bonf}\n"
                                     f"Data de entrada: {dt_entrada_str}"
                                 )
                                 if link_anexo_bonf_chat:
@@ -6096,7 +6155,7 @@ else:
                                 _produto_anterior_bonf = str(reg_obj_atual.get("produto_hortifruti") or "").strip()
                                 if _produto_anterior_bonf != str(novo_prod_nota or "").strip():
                                     _campos_corrigidos_bonf.append(
-                                        f"• Produto: {_produto_anterior_bonf or '—'} → {novo_prod_nota or '—'}"
+                                        f"• Produto: {rotulo_produto_chat(_produto_anterior_bonf) or '—'} → {rotulo_produto_chat(novo_prod_nota) or '—'}"
                                     )
                                 _data_anterior_bonf = str(reg_obj_atual.get("data_entrada") or "").split(" ")[0].strip()
                                 _data_nova_bonf = nova_data_input.strftime("%d/%m/%Y") if nova_data_input else ""
@@ -6129,8 +6188,7 @@ else:
                                     f"Campos corrigidos:\n{_lista_campos_corrigidos_bonf}\n"
                                     f"Saldo original da nota (soma de todas as linhas): R$ {fmt_ptbr(_o_b, 2)}\n"
                                     f"Total utilizado em baixas: R$ {fmt_ptbr(_u_b, 2)}\n"
-                                    f"Saldo disponível após a correção: R$ {fmt_ptbr(_s_b, 2)}\n"
-                                    f"Status da nota: {status_nota_entrada(_o_b, _u_b, _c_b)}\n"
+                                    f"{bloco_saldo_chat('Saldo disponível após a correção', _o_b, _u_b, _c_b)}\n"
                                     f"Data da correção: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y %H:%M:%S')}\n"
                                     f"Corrigido por: {user_info['nome']}"
                                 )
@@ -6610,13 +6668,20 @@ else:
                                     else:
                                         _linha_transf_chat = (
                                             f"Nota de transferência de bonificação utilizada: {ref_transf_gravar}\n"
-                                            f"Status da nota de transferência: {'Totalmente Utilizada' if _transferencia_bonificacao_atualizada else 'Sem transferência cadastrada com essa referência'}\n"
+                                            f"{'🔴' if _transferencia_bonificacao_atualizada else '⚪'} Status da nota de transferência: {'Totalmente Utilizada' if _transferencia_bonificacao_atualizada else 'Sem transferência cadastrada com essa referência'}\n"
+                                            f"{'✅ Tratativa finalizada — transferência utilizada' + chr(10) if _transferencia_bonificacao_atualizada else ''}"
                                         )
 
                                     _linhas_produtos_chat = "\n".join(
-                                        f"- {item['produto']}: {fmt_ptbr(item['quantidade'], 3)} kg/cx — R$ {fmt_ptbr(item['valor'], 2)}"
+                                        f"- {rotulo_produto_chat(item['produto'])}: {fmt_ptbr(item['quantidade'], 3)} kg/cx — R$ {fmt_ptbr(item['valor'], 2)}"
                                         for item in linhas_baixa_validas
                                     )
+                                    if nf_b_entrada_sel and not nota_selecionada_dict.get("sem_vinculo"):
+                                        # saldo REAL, lido do banco depois de gravar a baixa
+                                        _o_nb, _u_nb, _s_nb, _c_nb = saldo_real_nf_no_banco(conn_ins, db_tins, nf_b_entrada_sel)
+                                        _bloco_saldo_nova_baixa = bloco_saldo_chat("Saldo disponível após o uso", _o_nb, _u_nb, _c_nb)
+                                    else:
+                                        _bloco_saldo_nova_baixa = f"⚪ Saldo disponível após o uso: R$ {fmt_ptbr(novo_saldo_restante_nota, 2)}\n⚪ Status da nota de entrada: {st_auto_l2}"
                                     mensagem_baixa_chat = (
                                         "📉 *NOVA BAIXA DE AVARIA REGISTRADA*\n"
                                         f"Loja: {lojas_baixa_sel}\n"
@@ -6625,8 +6690,7 @@ else:
                                         f"Nota de entrada de bonificação utilizada: {nf_b_entrada_sel or 'Nenhuma'}\n"
                                         f"Produtos:\n{_linhas_produtos_chat}\n"
                                         f"Valor total utilizado do saldo: R$ {fmt_ptbr(valor_total_baixa, 2)}\n"
-                                        f"Saldo disponível após o uso: R$ {fmt_ptbr(novo_saldo_restante_nota, 2)}\n"
-                                        f"Status da nota de entrada: {st_auto_l2}"
+                                        f"{_bloco_saldo_nova_baixa}"
                                     )
                                     link_anexo_baixa_chat = None
                                     erro_anexo_baixa_chat = None
@@ -6652,7 +6716,8 @@ else:
                                         _mensagem_status_transferencia = (
                                             "🔄 *ATUALIZAÇÃO DE TRANSFERÊNCIA DE BONIFICAÇÃO*\n"
                                             f"Nota de transferência: {ref_transf_limpa}\n"
-                                            f"Status: {_status_transf_chat}\n"
+                                            f"{emoji_status_nota(_status_transf_chat)} Status: {_status_transf_chat}\n"
+                                            f"{'✅ Tratativa finalizada' + chr(10) if _transferencia_bonificacao_atualizada else ''}"
                                             f"Loja da baixa: {lojas_baixa_sel}\n"
                                             f"Nota de entrada vinculada: {nf_b_entrada_sel or 'Nenhuma'}\n"
                                             f"Valor total da avaria: R$ {fmt_ptbr(valor_total_baixa, 2)}"
@@ -6924,15 +6989,14 @@ else:
                                             f"Nota de transferência de bonificação utilizada: {novo_ref_bx}\n"
                                             f"Nota de entrada de bonificação anterior: {reg_bx_atual['nf_b_entrada']}\n"
                                             f"Nota de entrada de bonificação atual: {nf_ent_ed_limpa}\n"
-                                            f"Loja: {nova_loja_bx}\nProduto: {novo_prod_bx}\n"
+                                            f"Loja: {nova_loja_bx}\nProduto: {rotulo_produto_chat(novo_prod_bx)}\n"
                                             f"Quantidade: {fmt_ptbr(q_f_ed, 3)} kg/cx\n"
                                             f"Valor anterior desta baixa: R$ {fmt_ptbr(reg_bx_atual['valor_total_avaria'], 2)}\n"
                                             f"Valor utilizado do saldo (novo): R$ {fmt_ptbr(v_f_ed, 2)}\n"
                                             f"Saldo original da nota {nf_ent_ed_limpa}: R$ {fmt_ptbr(_orig_real, 2)}\n"
                                             f"Total utilizado da nota (todas as baixas): R$ {fmt_ptbr(_usado_real, 2)}\n"
-                                            f"Saldo disponível após a edição: R$ {fmt_ptbr(_saldo_real, 2)}\n"
+                                            f"{bloco_saldo_chat('Saldo disponível após a edição', _orig_real, _usado_real, _cad_real)}\n"
                                             f"{_linha_nf_anterior_saldo}"
-                                            f"Status da nota de entrada: {_status_real}\n"
                                             f"Data da atualização: {datetime.now(ZoneInfo('America/Manaus')).strftime('%d/%m/%Y %H:%M:%S')}\n"
                                             f"Atualizado por: {user_info['nome']}"
                                         )
