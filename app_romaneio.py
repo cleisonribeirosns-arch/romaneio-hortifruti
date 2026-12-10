@@ -6672,6 +6672,22 @@ else:
                                 finally:
                                     conn_ins.close()
 
+        with st.expander("🔎 Conferir saldo de uma NF de B. ENTRADA (detalhe linha a linha)", expanded=False):
+            nf_conf = st.text_input("Número da NF de B. ENTRADA", value="", key="conf_nf_bx").strip()
+            if nf_conf:
+                df_conf_o = df_todas_bonf[df_todas_bonf["numero_nota"].astype(str).str.strip() == nf_conf]
+                df_conf_b = _carregar_baixas_avarias_cached()
+                df_conf_b = df_conf_b[df_conf_b["nf_b_entrada"].astype(str).str.strip() == nf_conf]
+                tot_o = _r2(df_conf_o["valor_bonificacao"].sum()) if not df_conf_o.empty else 0.0
+                tot_b = _r2(df_conf_b["valor_total_avaria"].sum()) if not df_conf_b.empty else 0.0
+                st.markdown(f"**Cadastro da NF ({len(df_conf_o)} linha(s)) — soma original: R$ {fmt_ptbr(tot_o, 2)}**")
+                if not df_conf_o.empty:
+                    st.dataframe(df_conf_o[["id", "loja", "tipo_bonificacao", "produto_hortifruti", "valor_bonificacao", "status"]], use_container_width=True, hide_index=True)
+                st.markdown(f"**Baixas da NF ({len(df_conf_b)} registro(s)) — soma utilizada: R$ {fmt_ptbr(tot_b, 2)}**")
+                if not df_conf_b.empty:
+                    st.dataframe(df_conf_b[["id", "loja_baixa", "data_baixa", "produto_hortifruti", "quantidade_kg_cx", "valor_total_avaria"]], use_container_width=True, hide_index=True)
+                st.markdown(f"**Saldo = R$ {fmt_ptbr(tot_o, 2)} − R$ {fmt_ptbr(tot_b, 2)} = R$ {fmt_ptbr(_r2(max(0.0, tot_o - tot_b)), 2)}**")
+
         st.markdown("---")
         st.subheader("📊 Planilha de Registro de Baixas das Avarias")
         lista_lojas_filtro_bx = ["TODAS", "LOJA 02 NOVA CIDADE", "LOJA 03 TERRA NOVA", "LOJA 04 MANOA", "LOJA 05 ZUMBI", "LOJA 06 OSWALDO FROTA", "LOJA 07 MOSAICO"]
