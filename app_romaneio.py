@@ -1842,6 +1842,53 @@ def emitir_notificacao_desktop_web(titulo, mensagem):
     """
     components.html(js_code, height=0)
 
+def instalar_navegacao_enter_campos():
+    components.html("""
+    <script>
+    const appDocument = window.parent.document;
+    const listenerKey = "__horticontrolEnterNavegacaoInstalada";
+    if (!appDocument[listenerKey]) {
+        appDocument[listenerKey] = true;
+        appDocument.addEventListener("keydown", (event) => {
+            if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+            const target = event.target;
+            const form = target.closest?.('[data-testid="stForm"]');
+            const scope = form || appDocument.querySelector('[data-testid="stApp"]') || appDocument.body;
+
+            if (form) {
+                const botoesPesquisa = Array.from(
+                    form.querySelectorAll('button[data-testid="stFormSubmitButton"]')
+                );
+                if (botoesPesquisa.some((botao) => botao.innerText.includes("Pesquisar"))) return;
+            }
+            if (target.closest?.('[data-testid="stMultiSelect"], textarea')) return;
+            if (target.getAttribute?.("aria-expanded") === "true") return;
+
+            const campos = Array.from(scope.querySelectorAll(
+                'input:not([type="hidden"]):not([type="file"]):not([type="checkbox"]):not([type="radio"]), [role="combobox"], [data-testid="stFileUploader"] button'
+            )).filter((campo) => {
+                const tipo = campo.getAttribute("type");
+                return campo.getClientRects().length > 0
+                    && !campo.disabled
+                    && !campo.readOnly
+                    && tipo !== "submit"
+                    && campo.getAttribute("aria-disabled") !== "true"
+                    && !(campo.matches("input") && campo.closest('[role="combobox"]'))
+            });
+            const indiceAtual = campos.indexOf(target);
+            if (indiceAtual < 0) return;
+
+            event.preventDefault();
+            const camposSeguintes = campos.slice(indiceAtual + 1);
+            const proximoCampo = form
+                ? camposSeguintes.find((campo) => campo.closest('[data-testid="stForm"]') === form)
+                : camposSeguintes[0];
+            if (proximoCampo) proximoCampo.focus();
+        }, true);
+    }
+    </script>
+    """, height=0)
+
 def obter_token_google_drive_picker():
     """Atualiza no servidor o token OAuth já autorizado para o Google Drive Picker."""
     try:
@@ -4223,6 +4270,7 @@ if "usuario_logado" not in st.session_state:
     st.session_state["usuario_logado"] = None
 
 if st.session_state["usuario_logado"] is None:
+    instalar_navegacao_enter_campos()
     tema_login_padrao = st.session_state.get("tema_bg_selecionado", "Logomarca Oficial Supernova")
     b64_login_padrao = st.session_state.get("custom_bg_b64", b64_padrao_global)
     css_login = obter_css_fundo(tema_login_padrao, b64_login_padrao)
@@ -4268,7 +4316,7 @@ if st.session_state["usuario_logado"] is None:
                 
         st.markdown("<h2 style='text-align: center; color: white;'>HortiControl - Sistema de Recebimento Hortifrúti</h2>", unsafe_allow_html=True)
             
-        with st.form("form_login"):
+        with st.form("form_login", enter_to_submit=False):
             login_input = st.text_input("Usuário / Login ou Nome Completo", value="", placeholder="")
             senha_input = st.text_input("Senha", type="password", value="", placeholder="")
             loja_login_sel = st.selectbox(
@@ -4310,6 +4358,7 @@ if st.session_state["usuario_logado"] is None:
                         else:
                             st.error("Usuário ou senha incorretos.")
 else:
+    instalar_navegacao_enter_campos()
     user_info = st.session_state["usuario_logado"]
     perfil_db = str(user_info.get("perfil", "")).strip().lower()
     
@@ -5892,7 +5941,7 @@ else:
 
                                         if is_admin:
                                             with st.expander(f"✏️ Editar Romaneio {row_sel['numero_romaneio']} (Apenas Administrador)", expanded=False):
-                                                with st.form(f"form_edicao_romaneio_admin_{chv_elem}"):
+                                                with st.form(f"form_edicao_romaneio_admin_{chv_elem}", enter_to_submit=False):
                                                     st.markdown(f"**Edição dos Dados do Romaneio {row_sel['numero_romaneio']}**")
                                                     col_ed_r1, col_ed_r2, col_ed_r3 = st.columns(3)
                                                     with col_ed_r1:
@@ -5989,28 +6038,13 @@ else:
         with st.expander("➕ Cadastrar Nova Bonificação", expanded=False):
             chave_prod_bonf = f"bonf_prod_{bf_suf}"
             st.session_state.setdefault(chave_prod_bonf, [])
-            busca_bonf = st.text_input(
-                "Pesquisar produto por código exato ou nome",
-                key=f"bonf_busca_prod_{bf_suf}",
-                on_change=lambda: None,
-                placeholder="Digite o código e pressione Enter, ou pesquise pelo nome",
-            )
-            resultados_bonf = buscar_produtos_para_selecao(prods_cad, busca_bonf)
-            if resultados_bonf:
-                rotulos_bonf_busca = [f"{p[0] or 'S/Cód'} | Barras: {p[1] or 'S/Barras'} | {p[2]}" for p in resultados_bonf]
-                escolhido_bonf = st.selectbox("Resultado da busca", rotulos_bonf_busca, key=f"bonf_resultado_prod_{bf_suf}")
-                if st.button("➕ Adicionar produto", key=f"bonf_adicionar_prod_{bf_suf}"):
-                    if escolhido_bonf not in st.session_state[chave_prod_bonf]:
-                        st.session_state[chave_prod_bonf].append(escolhido_bonf)
-            elif str(busca_bonf or "").strip():
-                st.caption("Nenhum produto encontrado para essa busca.")
             prod_bonf = st.multiselect(
-                "Produtos incluídos (remova da lista para desmarcar)",
-                options=list(st.session_state[chave_prod_bonf]),
+                "Pesquisar e selecionar produto(s) por código, barras ou nome",
+                options=lista_opcoes_prod,
                 key=chave_prod_bonf,
-                placeholder="Pesquise e adicione um ou mais produtos",
+                placeholder="Digite para pesquisar e selecione os produtos",
             )
-            with st.form(f"form_cad_bonificacao_{bf_suf}", clear_on_submit=False):
+            with st.form(f"form_cad_bonificacao_{bf_suf}", clear_on_submit=False, enter_to_submit=False):
                 col_b1, col_b2, col_b3 = st.columns([1.5, 1.5, 1.5])
                 with col_b1:
                     num_nota_bonf = st.text_input("N° Nota Fiscal", placeholder="", key=f"bonf_nota_{bf_suf}")
@@ -6210,7 +6244,7 @@ else:
                         st.warning("Este registo não possui ficheiro de nota anexado.")
 
             if opcoes_notas_editar:
-                with st.form("form_edicao_direta_bonificacao"):
+                with st.form("form_edicao_direta_bonificacao", enter_to_submit=False):
                     st.markdown(f"**Editando Nota N° {reg_obj_atual['numero_nota']} ({reg_obj_atual['loja']})**")
                     data_atual_str = str(reg_obj_atual["data_entrada"]).split(" ")[0] if reg_obj_atual["data_entrada"] else ""
                     try: dt_obj_default = datetime.strptime(data_atual_str, "%d/%m/%Y").date()
@@ -6611,7 +6645,7 @@ else:
             st.session_state[produtos_prev_key] = produtos_baixa_textos
             st.caption(f"Produtos selecionados para esta baixa: {len(produtos_selecionados_baixa)}")
 
-            with st.form(f"form_registro_baixa_modelo_{bx_suf}", clear_on_submit=False):
+            with st.form(f"form_registro_baixa_modelo_{bx_suf}", clear_on_submit=False, enter_to_submit=False):
                 ref_bon_transf = st.selectbox(
                     "Ref. Bon. transferência (opcional)",
                     options=[""] + opcoes_transf_ref,
@@ -6994,7 +7028,7 @@ else:
                         id_bx_atual = baixa_selecionada_ed[0]
                         reg_bx_atual = df_bx_table[df_bx_table["id"] == id_bx_atual].iloc[0]
 
-                        with st.form("form_edicao_baixa_avaria"):
+                        with st.form("form_edicao_baixa_avaria", enter_to_submit=False):
                             st.markdown(f"**Editando Baixa (Ref: {reg_bx_atual['ref_bon_transferen']} - NF Entrada Atual: {reg_bx_atual['nf_b_entrada']})**")
                             col_eb1, col_eb2, col_eb3 = st.columns(3)
                             with col_eb1:
@@ -7489,7 +7523,7 @@ else:
                 st.session_state["prod_form_suf"] = 0
             pf_suf = st.session_state["prod_form_suf"]
             with st.expander("➕ Cadastrar Novo Produto", expanded=False):
-                with st.form(f"cad_prod_form_{pf_suf}", clear_on_submit=False):
+                with st.form(f"cad_prod_form_{pf_suf}", clear_on_submit=False, enter_to_submit=False):
                     col_cp1, col_cp2, col_cp3, col_cp4 = st.columns([2, 2, 3, 1.5])
                     with col_cp1: cod_prod_input = st.text_input("Código do Produto", placeholder="", key=f"cp_cod_{pf_suf}")
                     with col_cp2: cod_bar_input = st.text_input("Código de Barras", placeholder="", key=f"cp_bar_{pf_suf}")
@@ -7560,7 +7594,7 @@ else:
                         conn_p_det.close()
 
                     if dados_p_atual:
-                        with st.form("form_edit_produto"):
+                        with st.form("form_edit_produto", enter_to_submit=False):
                             ep_cod_bar = st.text_input("Código de Barras", value=dados_p_atual[0] or "")
                             ep_cod_prod = st.text_input("Código do Produto", value=dados_p_atual[1] or "")
                             ep_nome = st.text_input("Nome do Produto", value=dados_p_atual[2] or "")
@@ -7616,7 +7650,7 @@ else:
                 st.session_state["forn_form_suf"] = 0
             ff_suf = st.session_state["forn_form_suf"]
             with st.expander("➕ Cadastrar Novo Fornecedor", expanded=False):
-                with st.form(f"cad_forn_form_{ff_suf}", clear_on_submit=False):
+                with st.form(f"cad_forn_form_{ff_suf}", clear_on_submit=False, enter_to_submit=False):
                     col_f1, col_f2, col_f3 = st.columns([2, 2, 3])
                     with col_f1: cod_forn_input = st.text_input("Código do Fornecedor", placeholder="", key=f"cf_cod_{ff_suf}")
                     with col_f2: cnpj_forn_input = st.text_input("CNPJ", placeholder="", key=f"cf_cnpj_{ff_suf}")
@@ -7658,7 +7692,7 @@ else:
                     id_f_ed = forn_sel_ed[0]
                     dados_f_atual = forns_cadastrados[forns_cadastrados["id"] == id_f_ed].iloc[0]
 
-                    with st.form("form_edit_fornecedor"):
+                    with st.form("form_edit_fornecedor", enter_to_submit=False):
                         ef_cod = st.text_input("Código do Fornecedor", value=str(dados_f_atual["codigo_fornecedor"] or ""))
                         ef_cnpj = st.text_input("CNPJ", value=str(dados_f_atual["cnpj"] or ""))
                         ef_nome = st.text_input("Nome do Fornecedor", value=str(dados_f_atual["nome"] or ""))
@@ -7716,7 +7750,7 @@ else:
             st.session_state["usr_form_suf"] = 0
         uf_suf = st.session_state["usr_form_suf"]
         with st.expander("➕ Cadastrar Novo Usuário", expanded=False):
-            with st.form(f"cad_usr_form_{uf_suf}", clear_on_submit=False):
+            with st.form(f"cad_usr_form_{uf_suf}", clear_on_submit=False, enter_to_submit=False):
                 u_col1, u_col2, u_col3, u_col4 = st.columns(4)
                 with u_col1: nome_usr = st.text_input("Nome Completo *", placeholder="", key=f"cu_nome_{uf_suf}")
                 with u_col2: login_usr = st.text_input("Login / Usuário *", placeholder="", key=f"cu_login_{uf_suf}")
@@ -7760,7 +7794,7 @@ else:
                 id_u_ed = usr_sel_ed[0]
                 dados_u_atual = df_users[df_users["id"] == id_u_ed].iloc[0]
 
-                with st.form("form_edit_usuario"):
+                with st.form("form_edit_usuario", enter_to_submit=False):
                     eu_nome = st.text_input("Nome Completo", value=str(dados_u_atual["nome"]))
                     eu_login = st.text_input("Login / Usuário", value=str(dados_u_atual["login"]))
                     eu_senha = st.text_input("Nova Senha (Deixe em branco para manter a atual)", type="password")
