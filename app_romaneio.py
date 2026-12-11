@@ -4590,7 +4590,7 @@ else:
                 ("6️⃣ Baixa de avaria (parcial)", "bonificacao", _nf_entrada_teste,
                  "📉 *NOVA BAIXA DE AVARIA REGISTRADA*\n"
                  f"Loja: {_loja_teste_operacional}\nData: {_data_hora_teste}\n"
-                 f"Nota de transferência utilizada: {_nf_transferencia_teste}\nStatus da transferência: Totalmente Utilizada\n"
+                 f"Nota de transferência utilizada: {_nf_transferencia_teste}\n"
                  f"Nota de entrada: {_nf_entrada_teste}\nProduto: PRODUTO DE TESTE\nQuantidade: 1,000 kg/cx\n"
                  "Valor utilizado: R$ 25,00\nSaldo após a baixa: R$ 75,00\nStatus da nota de entrada: Parcialmente Utilizada"),
                 ("7️⃣ Atualizar transferência", "bonificacao", _nf_transferencia_teste,
@@ -6797,8 +6797,6 @@ else:
                                     else:
                                         _linha_transf_chat = (
                                             f"Nota de transferência de bonificação utilizada: {ref_transf_gravar}\n"
-                                            f"{'🔴' if _transferencia_bonificacao_atualizada else '⚪'} Status da nota de transferência: {'Totalmente Utilizada' if _transferencia_bonificacao_atualizada else 'Sem transferência cadastrada com essa referência'}\n"
-                                            f"{'✅ Tratativa finalizada — transferência utilizada' + chr(10) if _transferencia_bonificacao_atualizada else ''}"
                                         )
 
                                     _linhas_produtos_chat = "\n".join(
@@ -6838,24 +6836,6 @@ else:
                                     _status_baixa_chat = " Notificação enviada ao Google Chat oficial." if _baixa_chat_ok else " (O Google Chat oficial não confirmou o envio da notificação da baixa.)"
                                     if erro_anexo_baixa_chat:
                                         _status_baixa_chat += " O anexo foi salvo no registro, mas não foi enviado ao Drive."
-
-                                    if ref_transf_limpa:
-                                        time_module.sleep(1.1)
-                                        _status_transf_chat = "Totalmente Utilizada" if _transferencia_bonificacao_atualizada else "Referência sem transferência cadastrada"
-                                        _mensagem_status_transferencia = (
-                                            "🔄 *ATUALIZAÇÃO DE TRANSFERÊNCIA DE BONIFICAÇÃO*\n"
-                                            f"Nota de transferência: {ref_transf_limpa}\n"
-                                            f"{emoji_status_nota(_status_transf_chat)} Status: {_status_transf_chat}\n"
-                                            f"{'✅ Tratativa finalizada' + chr(10) if _transferencia_bonificacao_atualizada else ''}"
-                                            f"Loja da baixa: {lojas_baixa_sel}\n"
-                                            f"Nota de entrada vinculada: {nf_b_entrada_sel or 'Nenhuma'}\n"
-                                            f"Valor total da avaria: R$ {fmt_ptbr(valor_total_baixa, 2)}"
-                                        )
-                                        _chat_transf_ok = enviar_notificacao_google_chat(
-                                            _mensagem_status_transferencia,
-                                            thread_key=_thread_key_google_chat("bonificacao", ref_transf_limpa)
-                                        )
-                                        _status_baixa_chat += " Atualização da transferência enviada ao Google Chat." if _chat_transf_ok else " (Não foi possível enviar a atualização da transferência ao Google Chat.)"
 
                                     _flash_guardar("baixa", "success", "Baixa registrada com sucesso!" + _status_baixa_chat)
                                     # Formulário novo e limpo: troca o sufixo (produtos, NF, anexo, data, loja, quantidades e valores)
