@@ -7022,8 +7022,17 @@ else:
                 st.markdown("---")
                 st.subheader("⚙️ Gerenciamento: Editar ou Excluir Registro de Baixa")
                 opcoes_baixas_editar = [(row["id"], f"Loja: {row['loja_baixa']} | Ref: {row['ref_bon_transferen']} | NF Ent: {row['nf_b_entrada']} (R$ {fmt_ptbr(row['valor_total_avaria'], 2)})") for _, row in df_bx_table.iterrows()]
+                if st.session_state.pop("_limpar_selecao_baixa_editada", False):
+                    st.session_state["sel_baixa_gerenciar_edicao"] = None
                 if opcoes_baixas_editar:
-                    baixa_selecionada_ed = st.selectbox("Selecione a Baixa para Editar ou Excluir", options=opcoes_baixas_editar, format_func=lambda x: x[1], key="sel_baixa_gerenciar_edicao")
+                    baixa_selecionada_ed = st.selectbox(
+                        "Selecione a Baixa para Editar ou Excluir",
+                        options=opcoes_baixas_editar,
+                        format_func=lambda x: x[1],
+                        index=None,
+                        placeholder="Selecione uma baixa",
+                        key="sel_baixa_gerenciar_edicao",
+                    )
                     if baixa_selecionada_ed:
                         id_bx_atual = baixa_selecionada_ed[0]
                         reg_bx_atual = df_bx_table[df_bx_table["id"] == id_bx_atual].iloc[0]
@@ -7176,6 +7185,7 @@ else:
                                             st.warning("Baixa atualizada, mas o Google Chat oficial não confirmou o envio. Confira os Logs.")
                                         if erro_anexo_baixa_atualizado:
                                             st.warning("O anexo novo foi salvo no registro, mas não foi enviado ao Drive.")
+                                        st.session_state["_limpar_selecao_baixa_editada"] = True
                                         st.rerun()
                                     except Exception as e:
                                         conn_up_bx.rollback()
@@ -7198,6 +7208,7 @@ else:
                                         _carregar_bonificacoes_cached.clear()
                                         _carregar_dados_bi_cached.clear()
                                         st.success("Baixa excluída com sucesso!")
+                                        st.session_state["_limpar_selecao_baixa_editada"] = True
                                         st.rerun()
                                     except Exception as e:
                                         conn_del_bx.rollback()
