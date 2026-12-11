@@ -19,6 +19,28 @@ from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 from urllib.parse import quote
 
+def _nome_arquivo_seguro(valor, padrao="anexo"):
+    texto = unicodedata.normalize("NFKD", str(valor or "")).encode("ascii", "ignore").decode("ascii")
+    texto = os.path.basename(texto)
+    texto = re.sub(r"[^A-Za-z0-9._-]+", "_", texto).strip("._ ")
+    return (texto[:180] or padrao)
+
+def _caminho_upload_seguro(prefixo, nome_original):
+    diretorio_uploads = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads")
+    os.makedirs(diretorio_uploads, exist_ok=True)
+    prefixo_seguro = _nome_arquivo_seguro(prefixo, "SEM_REF")
+    nome_seguro = _nome_arquivo_seguro(nome_original)
+    nome_final = f"{prefixo_seguro}_{nome_seguro}"
+    caminho_absoluto = os.path.join(diretorio_uploads, nome_final)
+    return caminho_absoluto, os.path.join("uploads", nome_final)
+
+def _resolver_caminho_upload(caminho):
+    if not caminho:
+        return ""
+    if os.path.isabs(caminho):
+        return caminho
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), caminho)
+
 # ---------------------------------------------------------
 # SISTEMA DE SEGURANÇA E HASH DE SENHAS
 # ---------------------------------------------------------
@@ -2572,22 +2594,24 @@ def exibir_foto_modal(caminho_foto, b64_foto=None):
         except Exception:
             pass
 
-    if caminho_foto and caminho_foto.lower().endswith('.pdf'):
-        if os.path.exists(caminho_foto):
-            with open(caminho_foto, "rb") as f_pdf:
+    caminho_foto_resolvido = _resolver_caminho_upload(caminho_foto)
+
+    if caminho_foto_resolvido and caminho_foto_resolvido.lower().endswith('.pdf'):
+        if os.path.exists(caminho_foto_resolvido):
+            with open(caminho_foto_resolvido, "rb") as f_pdf:
                 pdf_bytes = f_pdf.read()
             st.success("📄 Documento PDF identificado.")
             st.download_button(
                 label="📥 Baixar / Visualizar PDF Anexado",
                 data=pdf_bytes,
-                file_name=os.path.basename(caminho_foto),
+                file_name=os.path.basename(caminho_foto_resolvido),
                 mime="application/pdf"
             )
             return
 
-    if caminho_foto and os.path.exists(caminho_foto):
+    if caminho_foto_resolvido and os.path.exists(caminho_foto_resolvido):
         try:
-            st.image(caminho_foto, use_container_width=True)
+            st.image(caminho_foto_resolvido, use_container_width=True)
             return
         except Exception:
             pass
@@ -6697,12 +6721,13 @@ else:
                                 path_nf_baixa = ""
                                 b64_nf_baixa = ""
                                 if nf_baixa_file:
-                                    if not os.path.exists("uploads"):
-                                        os.makedirs("uploads")
                                     _prefixo_arq = ref_transf_limpa if ref_transf_limpa else ("LOJA02" if is_loja_02 else "SEM_REF")
-                                    path_nf_baixa = os.path.join("uploads", f"NF_BAIXA_{_prefixo_arq}_{nf_baixa_file.name}")
+                                    caminho_absoluto_baixa, path_nf_baixa = _caminho_upload_seguro(
+                                        f"NF_BAIXA_{_prefixo_arq}",
+                                        nf_baixa_file.name,
+                                    )
                                     bytes_baixa = nf_baixa_file.getbuffer()
-                                    with open(path_nf_baixa, "wb") as f_out:
+                                    with open(caminho_absoluto_baixa, "wb") as f_out:
                                         f_out.write(bytes_baixa)
                                     b64_nf_baixa = base64.b64encode(bytes_baixa).decode("utf-8")
 
@@ -7029,11 +7054,12 @@ else:
                                         b64_nf_bx_ed = reg_bx_atual.get("nf_baixa_b64", "")
                                         bytes_bx_up = None
                                         if novo_anexo_bx_up:
-                                            if not os.path.exists("uploads"):
-                                                os.makedirs("uploads")
-                                            path_nf_bx_ed = os.path.join("uploads", f"NF_BAIXA_EDIT_{novo_ref_bx}_{novo_anexo_bx_up.name}")
+                                            caminho_absoluto_bx_ed, path_nf_bx_ed = _caminho_upload_seguro(
+                                                f"NF_BAIXA_EDIT_{novo_ref_bx}",
+                                                novo_anexo_bx_up.name,
+                                            )
                                             bytes_bx_up = novo_anexo_bx_up.getbuffer()
-                                            with open(path_nf_bx_ed, "wb") as f_out:
+                                            with open(caminho_absoluto_bx_ed, "wb") as f_out:
                                                 f_out.write(bytes_bx_up)
                                             b64_nf_bx_ed = base64.b64encode(bytes_bx_up).decode("utf-8")
 
