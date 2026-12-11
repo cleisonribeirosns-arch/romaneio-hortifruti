@@ -1687,6 +1687,24 @@ def parse_float_ptbr(valor_str):
     except Exception:
         return 0.0
 
+def _flash_guardar(chave, nivel, texto):
+    """Guarda uma mensagem para ser exibida depois do st.rerun() (que apaga o que foi mostrado antes)."""
+    st.session_state[f"_flash_{chave}"] = (nivel, texto)
+
+def _flash_mostrar(chave):
+    item = st.session_state.pop(f"_flash_{chave}", None)
+    if item:
+        nivel, texto = item
+        getattr(st, nivel, st.info)(texto)
+
+def _limpar_chaves_formulario(prefixos, sufixo_antigo):
+    """Remove do session_state os campos do formulário antigo (prefixo_..._<sufixo>[_...])."""
+    import re as _re_lf
+    padrao = _re_lf.compile(r"^(" + "|".join(_re_lf.escape(p) for p in prefixos) + r").*_" + str(sufixo_antigo) + r"(_|$)")
+    for k in list(st.session_state.keys()):
+        if padrao.match(str(k)):
+            st.session_state.pop(k, None)
+
 def _r2(valor):
     """Arredonda em centavos, evitando resíduos de ponto flutuante (ex.: 4207.159999999)."""
     try:
@@ -4854,6 +4872,8 @@ else:
         if "troca_itens_digitais" not in st.session_state: st.session_state["troca_itens_digitais"] = []
         if "troca_form_suffix" not in st.session_state: st.session_state["troca_form_suffix"] = 0
         sufixo_troca = st.session_state["troca_form_suffix"]
+        _flash_mostrar("troca")
+        _flash_mostrar("troca_drive")
         _date_key_t = f"troca_data_text_{sufixo_troca}"
         if _date_key_t not in st.session_state: st.session_state[_date_key_t] = datetime.now(ZoneInfo("America/Manaus")).strftime("%d/%m/%Y")
         def _formatar_data_troca():
@@ -5047,10 +5067,10 @@ else:
                     _chat_ok=enviar_notificacao_google_chat(_msg,thread_key=_thread_key)
                     if st.session_state.get("notif_desktop_toggle",False): emitir_notificacao_desktop_web(titulo=f"🔄 Troca pendente {_dados['numero']}",mensagem=f"Fornecedor: {_forn} | Itens: {len(st.session_state['troca_itens_digitais'])}")
                     st.session_state["troca_itens_digitais"]=[]; st.session_state["troca_form_suffix"]+=1
-                    if _chat_ok: st.success(f"Troca {_dados['numero']} registrada e notificada no Google Chat. Status: Troca pendente.")
-                    else: st.warning(f"Troca {_dados['numero']} registrada, mas o aviso no Google Chat não foi confirmado. Confira os Logs/Secrets.")
+                    if _chat_ok: _flash_guardar("troca", "success", f"Troca {_dados['numero']} registrada e notificada no Google Chat. Status: Troca pendente.")
+                    else: _flash_guardar("troca", "warning", f"Troca {_dados['numero']} registrada, mas o aviso no Google Chat não foi confirmado. Confira os Logs/Secrets.")
                     if _erro_foto_troca_drive or _erro_pdf_troca_drive:
-                        st.warning("Troca registrada, mas um ou mais anexos não foram enviados ao Drive. Confira a configuração do Google Drive.")
+                        _flash_guardar("troca_drive", "warning", "Troca registrada, mas um ou mais anexos não foram enviados ao Drive. Confira a configuração do Google Drive.")
                     st.rerun()
                 except Exception as _e_t:
                     try: _conn_t.rollback()
@@ -5194,6 +5214,8 @@ else:
         if "form_key_suffix" not in st.session_state: st.session_state["form_key_suffix"] = 0
         if "item_key_suffix" not in st.session_state: st.session_state["item_key_suffix"] = 0
         k_suffix = st.session_state["form_key_suffix"]
+        _flash_mostrar("romaneio")
+        _flash_mostrar("romaneio_drive")
         i_suffix = st.session_state["item_key_suffix"]
 
         # Os cadastros já usam cache TTL; evitar overlay/modal em todo rerun
@@ -5586,9 +5608,9 @@ else:
                         st.session_state["form_key_suffix"] += 1
                         st.session_state["item_key_suffix"] = 0
                         status_chat_rom = " Google Chat notificado." if chat_romaneio_enviado else " (Google Chat não notificado; confira os Secrets)."
-                        st.success(f"Romaneio {num_rom_final} gerado e salvo com sucesso!" + status_chat_rom)
+                        _flash_guardar("romaneio", "success", f"Romaneio {num_rom_final} gerado e salvo com sucesso!" + status_chat_rom)
                         if erros_anexos_drive_rom:
-                            st.warning("Romaneio salvo, mas um ou mais anexos não foram enviados ao Drive. Confira os Logs e a configuração do Google Drive.")
+                            _flash_guardar("romaneio_drive", "warning", "Romaneio salvo, mas um ou mais anexos não foram enviados ao Drive. Confira os Logs e a configuração do Google Drive.")
                         st.rerun()
                     except Exception as e:
                         conn.rollback()
@@ -5938,6 +5960,7 @@ else:
         if "bonf_form_suf" not in st.session_state:
             st.session_state["bonf_form_suf"] = 0
         bf_suf = st.session_state["bonf_form_suf"]
+        _flash_mostrar("bonificacao")
 
         with st.expander("➕ Cadastrar Nova Bonificação", expanded=False):
             chave_prod_bonf = f"bonf_prod_{bf_suf}"
@@ -6054,7 +6077,7 @@ else:
                                 if erro_anexo_bonf_chat:
                                     status_chat_bonf += " O PDF foi salvo no registro, mas não foi enviado ao Drive."
                                 st.session_state["bonf_form_suf"] += 1
-                                st.success("Bonificação salva com sucesso com anexo persistido!" + status_chat_bonf)
+                                _flash_guardar("bonificacao", "success", "Bonificação salva com sucesso com anexo persistido!" + status_chat_bonf)
                                 st.rerun()
                             except Exception as e:
                                 conn_b.rollback()
@@ -6352,6 +6375,7 @@ else:
         if "baixa_form_suffix" not in st.session_state:
             st.session_state["baixa_form_suffix"] = 0
         bx_suf = st.session_state["baixa_form_suffix"]
+        _flash_mostrar("baixa")
 
         df_baixar_hist, df_todas_bonf = _carregar_dados_baixa_operacional_cached()
 
@@ -6480,22 +6504,6 @@ else:
             <span style="color: #FFFFFF; font-weight: 700; font-size: 15px;">Saldo Total Disponível ({loja_ativa_sessao}): R$ {fmt_ptbr(saldo_geral_somado_ativa, 2)}</span>
         </div>
         """, unsafe_allow_html=True)
-
-        if notas_com_saldo_ativa:
-            with st.expander(f"📌 Notas de Bonificação com Saldo Disponível ({loja_ativa_sessao})", expanded=True):
-                df_ns_show = pd.DataFrame(notas_com_saldo_ativa)
-                df_ns_show["Valor Original (R$)"] = df_ns_show["valor_original"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
-                df_ns_show["Saldo Disponível (R$)"] = df_ns_show["saldo_restante"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
-                df_ns_show = df_ns_show.rename(columns={"nf_entrada": "N° Nota de Entrada", "produto": "Produto Hortifrúti"})
-                st.dataframe(df_ns_show[["N° Nota de Entrada", "Produto Hortifrúti", "Valor Original (R$)", "Saldo Disponível (R$)"]], use_container_width=True, hide_index=True, height=180)
-
-        if notas_transf_ativa:
-            with st.expander("🔀 Planilha Separada: Notas de Transferência de Bonificação para Outras Lojas (Uso Único / Rastreio)", expanded=True):
-                df_tr_show = pd.DataFrame(notas_transf_ativa)
-                df_tr_show["Valor Original (R$)"] = df_tr_show["valor_original"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
-                df_tr_show["Saldo Disponível (R$)"] = df_tr_show["valor_original"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
-                df_tr_show = df_tr_show.rename(columns={"nf_entrada": "N° Nota de Transferência", "loja": "Loja Origem", "produto": "Produto Hortifrúti"})
-                st.dataframe(df_tr_show[["N° Nota de Transferência", "Loja Origem", "Produto Hortifrúti", "Valor Original (R$)", "Saldo Disponível (R$)"]], use_container_width=True, hide_index=True, height=180)
 
         prods_cad_v = carregar_produtos_cached()
         opcoes_produtos_baixa = []
@@ -6824,14 +6832,32 @@ else:
                                         )
                                         _status_baixa_chat += " Atualização da transferência enviada ao Google Chat." if _chat_transf_ok else " (Não foi possível enviar a atualização da transferência ao Google Chat.)"
 
-                                    st.success("Baixa registrada com sucesso!" + _status_baixa_chat)
-                                    st.session_state[f"bx_limpar_produtos_apos_salvar_{bx_suf}"] = True
+                                    _flash_guardar("baixa", "success", "Baixa registrada com sucesso!" + _status_baixa_chat)
+                                    # Formulário novo e limpo: troca o sufixo (produtos, NF, anexo, data, loja, quantidades e valores)
+                                    _limpar_chaves_formulario(["bx_loja_", "bx_ref_transf_sel_", "bx_nf_ent_", "bx_produtos_sel_", "bx_produtos_prev_", "bx_prod_", "bx_qtd_", "bx_val_", "bx_file_", "bx_dt_", "bx_hr_"], bx_suf)
+                                    st.session_state["baixa_form_suffix"] = bx_suf + 1
                                     st.rerun()
                                 except Exception as e:
                                     conn_ins.rollback()
                                     st.error(f"Erro: {e}")
                                 finally:
                                     conn_ins.close()
+
+        if notas_com_saldo_ativa:
+            with st.expander(f"📌 Notas de Bonificação com Saldo Disponível ({loja_ativa_sessao})", expanded=False):
+                df_ns_show = pd.DataFrame(notas_com_saldo_ativa)
+                df_ns_show["Valor Original (R$)"] = df_ns_show["valor_original"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
+                df_ns_show["Saldo Disponível (R$)"] = df_ns_show["saldo_restante"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
+                df_ns_show = df_ns_show.rename(columns={"nf_entrada": "N° Nota de Entrada", "produto": "Produto Hortifrúti"})
+                st.dataframe(df_ns_show[["N° Nota de Entrada", "Produto Hortifrúti", "Valor Original (R$)", "Saldo Disponível (R$)"]], use_container_width=True, hide_index=True, height=180)
+
+        if notas_transf_ativa:
+            with st.expander("🔀 Planilha Separada: Notas de Transferência de Bonificação para Outras Lojas (Uso Único / Rastreio)", expanded=False):
+                df_tr_show = pd.DataFrame(notas_transf_ativa)
+                df_tr_show["Valor Original (R$)"] = df_tr_show["valor_original"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
+                df_tr_show["Saldo Disponível (R$)"] = df_tr_show["valor_original"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
+                df_tr_show = df_tr_show.rename(columns={"nf_entrada": "N° Nota de Transferência", "loja": "Loja Origem", "produto": "Produto Hortifrúti"})
+                st.dataframe(df_tr_show[["N° Nota de Transferência", "Loja Origem", "Produto Hortifrúti", "Valor Original (R$)", "Saldo Disponível (R$)"]], use_container_width=True, hide_index=True, height=180)
 
         with st.expander("🔎 Conferir saldo de uma NF de B. ENTRADA (detalhe linha a linha)", expanded=False):
             nf_conf = st.text_input("Número da NF de B. ENTRADA", value="", key="conf_nf_bx").strip()
@@ -6857,13 +6883,14 @@ else:
                 st.markdown(f"**Saldo = R$ {fmt_ptbr(tot_o, 2)} − R$ {fmt_ptbr(tot_b, 2)} = R$ {fmt_ptbr(_r2(max(0.0, tot_o - tot_b)), 2)}**")
 
         st.markdown("---")
-        st.subheader("📊 Planilha de Registro de Baixas das Avarias")
         lista_lojas_filtro_bx = ["TODAS", "LOJA 02 NOVA CIDADE", "LOJA 03 TERRA NOVA", "LOJA 04 MANOA", "LOJA 05 ZUMBI", "LOJA 06 OSWALDO FROTA", "LOJA 07 MOSAICO"]
         idx_filtro_bx = 0
         if not is_admin and loja_atual_usuario in lista_lojas_filtro_bx:
             idx_filtro_bx = lista_lojas_filtro_bx.index(loja_atual_usuario)
 
-        with st.expander("🔍 Filtros da Planilha de Baixas", expanded=True):
+        cont_planilha_bx = st.expander("📊 Planilha de Registro de Baixas das Avarias", expanded=False)
+        with cont_planilha_bx:
+            st.markdown("**🔍 Filtros da planilha de baixas**")
             fb1, fb2, fb3, fb4 = st.columns(4)
             with fb1: f_loja_bx = st.selectbox("Filtrar por Loja", options=lista_lojas_filtro_bx, index=idx_filtro_bx, placeholder="")
             with fb2: f_ref_bx = st.text_input("Filtrar por Ref. Bon.", value="", placeholder="")
@@ -6905,52 +6932,53 @@ else:
                 df_display_plan["saldo_total_utilizado"] = utilizado_calculado_list
 
                 pdf_bytes_bx = gerar_pdf_baixas(df_display_plan)
-                st.download_button(
-                    label="📥 Descarregar Planilha de Baixas de Avarias em PDF",
-                    data=pdf_bytes_bx,
-                    file_name=f"Registro_Baixas_Avarias_HortiControl_{datetime.now(ZoneInfo('America/Manaus')).strftime('%Y%m%d')}.pdf",
-                    mime="application/pdf", type="primary", key="btn_download_pdf_planilha_baixas"
-                )
-                st.markdown("")
+                with cont_planilha_bx:
+                    st.download_button(
+                        label="📥 Descarregar Planilha de Baixas de Avarias em PDF",
+                        data=pdf_bytes_bx,
+                        file_name=f"Registro_Baixas_Avarias_HortiControl_{datetime.now(ZoneInfo('America/Manaus')).strftime('%Y%m%d')}.pdf",
+                        mime="application/pdf", type="primary", key="btn_download_pdf_planilha_baixas"
+                    )
+                    st.markdown("")
 
-                df_tabela_exibicao = df_display_plan.copy()
-                df_tabela_exibicao["Anexo"] = df_tabela_exibicao.apply(lambda r: "📎 Disponível" if ((r.get("nf_baixa") and os.path.exists(str(r["nf_baixa"]))) or bool(r.get("tem_anexo"))) else "Sem Anexo", axis=1)
-                df_tabela_exibicao["Saldo Original da NF"] = df_tabela_exibicao["saldo_original_nf"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}" if pd.notna(x) else "—")
-                df_tabela_exibicao["Saldo"] = df_tabela_exibicao["saldo_restante_calculado"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}" if pd.notna(x) else "—")
-                df_tabela_exibicao["Saldo Total Utilizado"] = df_tabela_exibicao["saldo_total_utilizado"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
-                df_tabela_exibicao["Valor Total Avaria (R$)"] = df_tabela_exibicao["valor_total_avaria"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
-                df_tabela_exibicao["Qtd (kg/cx)"] = df_tabela_exibicao["quantidade_kg_cx"].apply(lambda x: fmt_ptbr(x, 3))
+                    df_tabela_exibicao = df_display_plan.copy()
+                    df_tabela_exibicao["Anexo"] = df_tabela_exibicao.apply(lambda r: "📎 Disponível" if ((r.get("nf_baixa") and os.path.exists(str(r["nf_baixa"]))) or bool(r.get("tem_anexo"))) else "Sem Anexo", axis=1)
+                    df_tabela_exibicao["Saldo Original da NF"] = df_tabela_exibicao["saldo_original_nf"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}" if pd.notna(x) else "—")
+                    df_tabela_exibicao["Saldo"] = df_tabela_exibicao["saldo_restante_calculado"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}" if pd.notna(x) else "—")
+                    df_tabela_exibicao["Saldo Total Utilizado"] = df_tabela_exibicao["saldo_total_utilizado"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
+                    df_tabela_exibicao["Valor Total Avaria (R$)"] = df_tabela_exibicao["valor_total_avaria"].apply(lambda x: f"R$ {fmt_ptbr(x, 2)}")
+                    df_tabela_exibicao["Qtd (kg/cx)"] = df_tabela_exibicao["quantidade_kg_cx"].apply(lambda x: fmt_ptbr(x, 3))
                 
-                df_tabela_final = df_tabela_exibicao.rename(columns={
-                    "loja_baixa": "LOJAS", "data_baixa": "Data Baixa", "ref_bon_transferen": "Ref. Bon.",
-                    "nf_b_entrada": "NF de B. ENTRADA", "produto_hortifruti": "Produto Hortifrúti",
-                })
+                    df_tabela_final = df_tabela_exibicao.rename(columns={
+                        "loja_baixa": "LOJAS", "data_baixa": "Data Baixa", "ref_bon_transferen": "Ref. Bon.",
+                        "nf_b_entrada": "NF de B. ENTRADA", "produto_hortifruti": "Produto Hortifrúti",
+                    })
 
-                cols_para_mostrar = ["LOJAS", "Data Baixa", "Ref. Bon.", "Anexo", "NF de B. ENTRADA", "Produto Hortifrúti", "Qtd (kg/cx)", "Valor Total Avaria (R$)", "Saldo Original da NF", "Saldo Total Utilizado", "Saldo"]
+                    cols_para_mostrar = ["LOJAS", "Data Baixa", "Ref. Bon.", "Anexo", "NF de B. ENTRADA", "Produto Hortifrúti", "Qtd (kg/cx)", "Valor Total Avaria (R$)", "Saldo Original da NF", "Saldo Total Utilizado", "Saldo"]
 
-                st.markdown("**Clique em qualquer linha da planilha abaixo para abrir instantaneamente o anexo correspondente:**")
-                evento_selecao = st.dataframe(
-                    df_tabela_final[cols_para_mostrar], 
-                    use_container_width=True, hide_index=True, height=320,
-                    on_select="rerun", selection_mode="single-row"
-                )
+                    st.markdown("**Clique em qualquer linha da planilha abaixo para abrir instantaneamente o anexo correspondente:**")
+                    evento_selecao = st.dataframe(
+                        df_tabela_final[cols_para_mostrar], 
+                        use_container_width=True, hide_index=True, height=320,
+                        on_select="rerun", selection_mode="single-row"
+                    )
 
-                linhas_selecionadas = evento_selecao.get("selection", {}).get("rows", [])
-                if linhas_selecionadas:
-                    idx_selecionado = linhas_selecionadas[0]
-                    reg_clicado = df_display_plan.iloc[idx_selecionado]
-                    caminho_anexo_clicado = reg_clicado.get("nf_baixa", "")
+                    linhas_selecionadas = evento_selecao.get("selection", {}).get("rows", [])
+                    if linhas_selecionadas:
+                        idx_selecionado = linhas_selecionadas[0]
+                        reg_clicado = df_display_plan.iloc[idx_selecionado]
+                        caminho_anexo_clicado = reg_clicado.get("nf_baixa", "")
                     
-                    if caminho_anexo_clicado or reg_clicado.get("tem_anexo"):
-                        with spinner_supernova("Carregando anexo..."):
-                            conn_b64_l, _ = get_db_connection()
-                            try:
-                                cur_b64_l = conn_b64_l.cursor()
-                                cur_b64_l.execute("SELECT nf_baixa_b64 FROM baixas_avarias WHERE id = %s" if HAS_POSTGRES else "SELECT nf_baixa_b64 FROM baixas_avarias WHERE id = ?", (int(reg_clicado['id']),))
-                                res_b64_l = cur_b64_l.fetchone()
-                            finally:
-                                conn_b64_l.close()
-                            exibir_foto_modal(caminho_anexo_clicado, res_b64_l[0] if res_b64_l else reg_clicado.get("nf_baixa_b64"))
+                        if caminho_anexo_clicado or reg_clicado.get("tem_anexo"):
+                            with spinner_supernova("Carregando anexo..."):
+                                conn_b64_l, _ = get_db_connection()
+                                try:
+                                    cur_b64_l = conn_b64_l.cursor()
+                                    cur_b64_l.execute("SELECT nf_baixa_b64 FROM baixas_avarias WHERE id = %s" if HAS_POSTGRES else "SELECT nf_baixa_b64 FROM baixas_avarias WHERE id = ?", (int(reg_clicado['id']),))
+                                    res_b64_l = cur_b64_l.fetchone()
+                                finally:
+                                    conn_b64_l.close()
+                                exibir_foto_modal(caminho_anexo_clicado, res_b64_l[0] if res_b64_l else reg_clicado.get("nf_baixa_b64"))
 
                 st.markdown("---")
                 st.subheader("⚙️ Gerenciamento: Editar ou Excluir Registro de Baixa")
