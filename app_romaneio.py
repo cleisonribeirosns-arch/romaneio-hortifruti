@@ -808,15 +808,41 @@ def _fallback_ultimo_valor_bom(func):
 
 
 def _conectar_pg_direto(url, timeout=15, tentativas=2):
+    inicio = time_module.perf_counter()
     ultimo_erro = None
     for _ in range(tentativas):
         try:
             conn = psycopg2.connect(url, connect_timeout=timeout)
+            duracao_ms = (time_module.perf_counter() - inicio) * 1000
+            if duracao_ms >= 500:
+                print(f"[PERF] PostgreSQL connect: {duracao_ms:.0f} ms")
             return conn
         except Exception as e:
             ultimo_erro = e
             time_module.sleep(0.8)
+    duracao_ms = (time_module.perf_counter() - inicio) * 1000
+    print(f"[PERF] PostgreSQL connect falhou após {duracao_ms:.0f} ms ({tentativas} tentativa(s))")
     raise ultimo_erro
+
+
+def _garantir_indices_bi(cursor):
+    indices = (
+        "CREATE INDEX IF NOT EXISTS idx_romaneio_itens_romaneio_id ON romaneio_itens (romaneio_id)",
+        "CREATE INDEX IF NOT EXISTS idx_troca_itens_troca_id ON troca_avarias_itens (troca_id)",
+        "CREATE INDEX IF NOT EXISTS idx_baixas_nf_entrada_norm ON baixas_avarias (TRIM(nf_b_entrada))",
+        "CREATE INDEX IF NOT EXISTS idx_bonificacoes_nota_loja_norm ON bonificacoes (TRIM(numero_nota), UPPER(TRIM(loja)))",
+    )
+    for indice, sql in enumerate(indices):
+        savepoint = f"criar_indice_bi_{indice}"
+        cursor.execute(f"SAVEPOINT {savepoint}")
+        try:
+            cursor.execute(sql)
+        except Exception as erro:
+            cursor.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+            cursor.execute(f"RELEASE SAVEPOINT {savepoint}")
+            print(f"[PERF] Índice BI não criado ({sql.split()[5]}): {erro}")
+        else:
+            cursor.execute(f"RELEASE SAVEPOINT {savepoint}")
 
 
 def _garantir_schema_postgres(conn):
@@ -975,6 +1001,7 @@ def _garantir_schema_postgres(conn):
         except Exception:
             pass
 
+    _garantir_indices_bi(cursor)
     cursor.execute("SELECT 1 FROM usuarios WHERE login = %s", ("908",))
     if not cursor.fetchone():
         cursor.execute(
@@ -1726,6 +1753,32 @@ def _limpar_chaves_formulario(prefixos, sufixo_antigo):
     for k in list(st.session_state.keys()):
         if padrao.match(str(k)):
             st.session_state.pop(k, None)
+
+def _mostrar_tabela_paginada(df, chave, rotulo):
+    tamanho_key = f"{chave}_tamanho"
+    pagina_key = f"{chave}_pagina"
+    tamanho = st.selectbox(
+        "Linhas por página",
+        options=[25, 50, 100],
+        index=0,
+        key=tamanho_key,
+    )
+    total = len(df)
+    total_paginas = max(1, (total + tamanho - 1) // tamanho)
+    pagina = min(max(1, int(st.session_state.get(pagina_key, 1))), total_paginas)
+    st.session_state[pagina_key] = pagina
+
+    col_anterior, col_info, col_proxima = st.columns([1, 3, 1])
+    if col_anterior.button("← Anterior", key=f"{chave}_anterior", disabled=pagina <= 1):
+        st.session_state[pagina_key] = pagina - 1
+        st.rerun()
+    col_info.markdown(f"**{rotulo}: página {pagina}/{total_paginas} — {total} registros**")
+    if col_proxima.button("Próxima →", key=f"{chave}_proxima", disabled=pagina >= total_paginas):
+        st.session_state[pagina_key] = pagina + 1
+        st.rerun()
+
+    inicio = (pagina - 1) * tamanho
+    st.dataframe(df.iloc[inicio:inicio + tamanho], use_container_width=True, hide_index=True)
 
 def _r2(valor):
     """Arredonda em centavos, evitando resíduos de ponto flutuante (ex.: 4207.159999999)."""
@@ -2570,6 +2623,13 @@ def _carregar_baixas_avarias_cached():
     finally:
         conn.close()
 
+def _ler_consulta_bi(conn, nome, sql):
+    inicio = time_module.perf_counter()
+    resultado = pd.read_sql_query(sql, conn)
+    duracao_ms = (time_module.perf_counter() - inicio) * 1000
+    print(f"[PERF] BI consulta {nome}: {duracao_ms:.0f} ms; {len(resultado)} linhas")
+    return resultado
+
 @st.cache_data(ttl=90, show_spinner=False)
 @_fallback_ultimo_valor_bom
 def _carregar_dados_baixa_operacional_cached():
@@ -2593,12 +2653,18 @@ def _carregar_dados_baixa_operacional_cached():
 def _carregar_dados_bi_cached():
     conn, _ = get_db_connection()
     try:
-        df_roms = pd.read_sql_query("SELECT id, numero_romaneio, loja, loja_origem, loja_destino, data_recebimento, fornecedor, codigo_fornecedor, conferente, pagamento_a_vista, data_pagamento, status_nota, tipo_operacao, observacoes FROM romaneios ORDER BY id DESC", conn)
-        df_itens = pd.read_sql_query("SELECT romaneio_id, produto, quantidade, unidade, valor_unitario, valor_total FROM romaneio_itens", conn)
-        df_bonf_rel = pd.read_sql_query("SELECT id, loja, data_entrada, valor_bonificacao, status, produto_hortifruti, tipo_bonificacao FROM bonificacoes ORDER BY id DESC", conn)
-        df_baixas_rel = pd.read_sql_query("SELECT id, loja_baixa, data_baixa, produto_hortifruti, quantidade_kg_cx, valor_total_avaria FROM baixas_avarias ORDER BY id DESC", conn)
-        df_trocas_rel = pd.read_sql_query("SELECT id, numero_controle, data_operacao, setor_loja, fornecedor, codigo_fornecedor, conferente, observacoes, status, criado_em FROM troca_avarias ORDER BY id DESC", conn)
-        df_troca_itens_rel = pd.read_sql_query("SELECT troca_id, codigo_produto, descricao_produto, quantidade, unidade FROM troca_avarias_itens", conn)
+        inicio = time_module.perf_counter()
+        df_roms = _ler_consulta_bi(conn, "romaneios", "SELECT id, numero_romaneio, loja, loja_origem, loja_destino, data_recebimento, fornecedor, codigo_fornecedor, conferente, pagamento_a_vista, data_pagamento, status_nota, tipo_operacao, observacoes FROM romaneios ORDER BY id DESC")
+        df_itens = _ler_consulta_bi(conn, "itens de romaneio", "SELECT romaneio_id, produto, quantidade, unidade, valor_unitario, valor_total FROM romaneio_itens")
+        df_bonf_rel = _ler_consulta_bi(conn, "bonificacoes", "SELECT id, loja, data_entrada, valor_bonificacao, status, produto_hortifruti, tipo_bonificacao FROM bonificacoes ORDER BY id DESC")
+        df_baixas_rel = _ler_consulta_bi(conn, "baixas", "SELECT id, loja_baixa, data_baixa, produto_hortifruti, quantidade_kg_cx, valor_total_avaria FROM baixas_avarias ORDER BY id DESC")
+        df_trocas_rel = _ler_consulta_bi(conn, "trocas", "SELECT id, numero_controle, data_operacao, setor_loja, fornecedor, codigo_fornecedor, conferente, observacoes, status, criado_em FROM troca_avarias ORDER BY id DESC")
+        df_troca_itens_rel = _ler_consulta_bi(conn, "itens de troca", "SELECT troca_id, codigo_produto, descricao_produto, quantidade, unidade FROM troca_avarias_itens")
+        print(
+            "[PERF] BI carga completa: "
+            f"{(time_module.perf_counter() - inicio) * 1000:.0f} ms; "
+            f"{sum(map(len, (df_roms, df_itens, df_bonf_rel, df_baixas_rel, df_trocas_rel, df_troca_itens_rel)))} linhas"
+        )
         return df_roms, df_itens, df_bonf_rel, df_baixas_rel, df_trocas_rel, df_troca_itens_rel
     finally:
         conn.close()
@@ -3166,6 +3232,7 @@ def init_db():
                     "INSERT INTO usuarios (nome, login, senha, perfil, tema_bg, notif_desktop) VALUES ('Administrador', '908', ?, 'Gestor', 'Logomarca Oficial Supernova', 0)",
                     (senha_hash_adm,)
                 )
+        _garantir_indices_bi(cursor)
         conn.commit()
     except Exception as e:
         conn.rollback()
@@ -7226,11 +7293,17 @@ else:
             "📈 BI Bonificações, Transferências & Prevenção de Perdas",
             "🔄 BI Troca por Troca"
         ])
+        inicio_carga_bi = time_module.perf_counter()
         df_roms, df_itens, df_bonf_rel, df_baixas_rel, df_trocas_rel, df_troca_itens_rel = _carregar_dados_bi_cached()
+        duracao_carga_bi = time_module.perf_counter() - inicio_carga_bi
         df_roms = df_roms.copy()
         df_itens = df_itens.copy()
         df_bonf_rel = df_bonf_rel.copy()
         df_baixas_rel = df_baixas_rel.copy()
+        st.caption(
+            f"Leitura do BI: {duracao_carga_bi:.2f} s "
+            f"({sum(map(len, (df_roms, df_itens, df_bonf_rel, df_baixas_rel, df_trocas_rel, df_troca_itens_rel))):,} registros carregados)."
+        )
 
         with tab_bi_receb:
             if df_roms.empty or df_itens.empty:
@@ -7349,7 +7422,7 @@ else:
                     st.markdown("---")
                     st.subheader("📑 Consolidação por Loja, Operação e Fornecedor")
                     resumo_bi = df_filtrado.groupby(["loja", "tipo_operacao", "fornecedor", "conferente"], dropna=False).agg(Romaneios=("numero_romaneio", "nunique"), Quantidade=("quantidade", "sum"), Valor=("valor_total", "sum")).reset_index().sort_values("Valor", ascending=False)
-                    st.dataframe(resumo_bi, use_container_width=True, hide_index=True)
+                    _mostrar_tabela_paginada(resumo_bi, "bi_resumo_consolidado", "Consolidação")
                     st.download_button(
                         label="📥 Descarregar Relatório Consolidado (Excel / CSV)",
                         data=df_filtrado.to_csv(index=False, sep=';').encode('utf-8-sig'),
@@ -7522,7 +7595,7 @@ else:
                             st.plotly_chart(px.pie(_tu, names="unidade", values="quantidade", hole=0.4), use_container_width=True)
                     st.markdown("#### Relação de controles de Troca por Troca")
                     _troca_tabela_bi = df_trocas_bi[["numero_controle", "data_operacao", "setor_loja", "fornecedor", "conferente", "status"]].rename(columns={"numero_controle":"Controle", "data_operacao":"Data", "setor_loja":"Loja / Setor", "fornecedor":"Fornecedor", "conferente":"Responsável", "status":"Status"})
-                    st.dataframe(_troca_tabela_bi, use_container_width=True, hide_index=True)
+                    _mostrar_tabela_paginada(_troca_tabela_bi, "bi_trocas_controles", "Controles de troca")
                     st.download_button("📥 Exportar análise de Troca por Troca (CSV)", data=df_trocas_bi.to_csv(index=False, sep=";").encode("utf-8-sig"), file_name=f"BI_Troca_por_Troca_{datetime.now(ZoneInfo('America/Manaus')).strftime('%Y%m%d')}.csv", mime="text/csv", key="bi_export_trocas")
 
     elif menu == "Gerenciar Cadastros (Produtos)" and is_admin:
