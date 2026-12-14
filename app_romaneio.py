@@ -1780,6 +1780,16 @@ def _mostrar_tabela_paginada(df, chave, rotulo):
     inicio = (pagina - 1) * tamanho
     st.dataframe(df.iloc[inicio:inicio + tamanho], use_container_width=True, hide_index=True)
 
+def _bi_grafico_solicitado(chave, filtros):
+    estado_key = f"{chave}_filtros_gerados"
+    filtros_atuais = json.dumps([str(valor) for valor in filtros], ensure_ascii=False)
+    if st.button("📊 Gerar/atualizar gráfico", key=f"{chave}_gerar"):
+        st.session_state[estado_key] = filtros_atuais
+    if st.session_state.get(estado_key) == filtros_atuais:
+        return True
+    st.info("Selecione os filtros desejados e clique em **Gerar/atualizar gráfico** para criar a análise.")
+    return False
+
 def _r2(valor):
     """Arredonda em centavos, evitando resíduos de ponto flutuante (ex.: 4207.159999999)."""
     try:
@@ -7331,6 +7341,10 @@ else:
                 with col_f6:
                     conferentes_bi = ["TODOS OS CONFERENTES"] + sorted(df_roms["conferente"].fillna("").astype(str).loc[lambda x: x.str.strip() != ""].unique().tolist())
                     conferente_bi_sel = st.selectbox("Conferente", conferentes_bi, key="rel_filter_conferente")
+                gerar_grafico_recebimento = _bi_grafico_solicitado(
+                    "bi_recebimento",
+                    (tipo_op_bi_sel, loja_sel, prod_sel, dt_inicio, dt_fim, fornecedor_bi_sel, conferente_bi_sel),
+                )
 
                 df_filtrado = df_full.copy()
                 if tipo_op_bi_sel != "TODOS OS TIPOS":
@@ -7380,44 +7394,23 @@ else:
                     kpi7.metric("Romaneios Pendentes", str(rom_pendentes_bi))
                     st.caption(f"Valor médio por romaneio no filtro: R$ {fmt_ptbr(valor_medio_rom_bi, 2)}")
 
-                    st.markdown("---")
-                    col_g1, col_g2 = st.columns(2)
-                    with col_g1:
-                        st.markdown("#### Top Produtos por Valor no Período (R$)")
-                        top_prods_val = df_filtrado.groupby("produto")["valor_total"].sum().nlargest(10).reset_index()
-                        fig_val = px.bar(top_prods_val, x="produto", y="valor_total", text_auto=".2f", color="valor_total", color_continuous_scale="Greens")
-                        fig_val.update_layout(xaxis_title="Produto", yaxis_title="Total (R$)", plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", font_color="#FFFFFF")
-                        st.plotly_chart(fig_val, use_container_width=True)
-                    with col_g2:
-                        st.markdown("#### Top Produtos por Quantidade/Peso no Período")
-                        top_prods_qtd = df_filtrado.groupby("produto")["quantidade"].sum().nlargest(10).reset_index()
-                        fig_qtd = px.bar(top_prods_qtd, x="produto", y="quantidade", text_auto=".2f", color="quantidade", color_continuous_scale="Reds")
-                        fig_qtd.update_layout(xaxis_title="Produto", yaxis_title="Qtd / Peso", plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", font_color="#FFFFFF")
-                        st.plotly_chart(fig_qtd, use_container_width=True)
-
-                    st.markdown("---")
-                    st.subheader("📈 Gráfico de Quantidades Movimentadas por Tipo de Operação no Período")
-                    if not df_filtrado.empty:
-                        df_qtd_op = df_filtrado.groupby(["produto", "tipo_operacao"])["quantidade"].sum().reset_index()
-                        fig_qtd_op = px.bar(
-                            df_qtd_op, x="produto", y="quantidade", color="tipo_operacao",
-                            barmode="group", text_auto=".2f",
-                            labels={"produto": "Produto", "quantidade": "Quantidade / Peso Total", "tipo_operacao": "Tipo de Operação"}
+                    if gerar_grafico_recebimento:
+                        st.markdown("---")
+                        st.subheader("📊 Valor recebido por loja e tipo de operação")
+                        resumo_grafico = (
+                            df_filtrado.groupby(["loja", "tipo_operacao"], dropna=False)["valor_total"]
+                            .sum()
+                            .reset_index()
                         )
-                        fig_qtd_op.update_layout(xaxis_title="Produto", yaxis_title="Quantidade Movimentada", plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", font_color="#FFFFFF")
-                        st.plotly_chart(fig_qtd_op, use_container_width=True)
-
-                    st.markdown("---")
-                    st.subheader("🛡️ Gráfico de Perdas Evitadas (Avarias Compensadas por Loja/Produto)")
-                    if not df_bx_periodo.empty:
-                        df_bx_grp_loja = df_bx_periodo.groupby("loja_baixa")["valor_total_avaria"].sum().reset_index()
-                        fig_perdas = px.bar(
-                            df_bx_grp_loja, x="loja_baixa", y="valor_total_avaria", text_auto=".2f",
-                            color="valor_total_avaria", color_continuous_scale="Purples",
-                            labels={"loja_baixa": "Loja", "valor_total_avaria": "Valor Evitado (R$)"}
+                        fig_resumo = px.bar(
+                            resumo_grafico,
+                            x="loja",
+                            y="valor_total",
+                            color="tipo_operacao",
+                            barmode="group",
+                            labels={"loja": "Loja", "valor_total": "Valor total (R$)", "tipo_operacao": "Operação"},
                         )
-                        fig_perdas.update_layout(xaxis_title="Loja", yaxis_title="Perdas Evitadas (R$)", plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", font_color="#FFFFFF")
-                        st.plotly_chart(fig_perdas, use_container_width=True)
+                        st.plotly_chart(fig_resumo, use_container_width=True)
 
                     st.markdown("---")
                     st.subheader("📑 Consolidação por Loja, Operação e Fornecedor")
@@ -7441,6 +7434,10 @@ else:
                 with col_bi_f2: bi_prod_sel = st.selectbox("Filtrar por Produto", ["TODOS OS PRODUTOS"] + todos_prods_bi, key="bi_sel_prod")
                 with col_bi_f3: bi_tipo_sel = st.selectbox("Tipo de Operação Bonificada", ["TODOS", "Bonificação", "Transferência de Bonificação"], key="bi_sel_tipo")
                 with col_bi_f4: bi_periodo = st.selectbox("Período de Análise", ["Todo o Histórico", "Últimos 30 dias", "Últimos 90 dias", "Ano Atual"], key="bi_sel_periodo")
+            gerar_grafico_bonificacoes = _bi_grafico_solicitado(
+                "bi_bonificacoes",
+                (bi_loja_sel, bi_prod_sel, bi_tipo_sel, bi_periodo),
+            )
 
             df_b_sub = df_bonf_rel.copy()
             df_bx_sub = df_baixas_rel.copy()
@@ -7485,27 +7482,26 @@ else:
             </div>
             """, unsafe_allow_html=True)
 
-            st.markdown("---")
-            st.markdown("### 📊 Gráficos Analíticos de Desempenho & Quantidades Evitadas")
-            bg_bi1, bg_bi2 = st.columns(2)
-            with bg_bi1:
-                st.markdown("#### Entradas por Tipo e Loja (R$)")
+            if gerar_grafico_bonificacoes:
+                st.markdown("---")
+                st.markdown("### 📊 Valores de bonificação por loja")
                 if not df_b_sub.empty:
-                    fig_lojas = px.bar(
-                        df_b_sub, x="loja", y="valor_bonificacao", color="tipo_bonificacao",
-                        barmode="group", text_auto=".2f",
-                        color_discrete_map={"Bonificação": "#4CAF50", "Transferência de Bonificação": "#2196F3"}
+                    resumo_bonificacoes = (
+                        df_b_sub.groupby(["loja", "tipo_bonificacao"], dropna=False)["valor_bonificacao"]
+                        .sum()
+                        .reset_index()
                     )
-                    fig_lojas.update_layout(xaxis_title="Loja", yaxis_title="Valor (R$)", plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", font_color="#FFFFFF")
-                    st.plotly_chart(fig_lojas, use_container_width=True)
-
-            with bg_bi2:
-                st.markdown("#### Avarias Bonificadas por Loja (Economia Gerada)")
-                if not df_bx_sub.empty:
-                    df_bx_grp = df_bx_sub.groupby("loja_baixa")["valor_total_avaria"].sum().reset_index()
-                    fig_avarias = px.bar(df_bx_grp, x="loja_baixa", y="valor_total_avaria", text_auto=".2f", color="valor_total_avaria", color_continuous_scale="Purples")
-                    fig_avarias.update_layout(xaxis_title="Loja da Baixa", yaxis_title="Avaria Coberta (R$)", plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", font_color="#FFFFFF")
-                    st.plotly_chart(fig_avarias, use_container_width=True)
+                    fig_bonificacoes = px.bar(
+                        resumo_bonificacoes,
+                        x="loja",
+                        y="valor_bonificacao",
+                        color="tipo_bonificacao",
+                        barmode="group",
+                        labels={"loja": "Loja", "valor_bonificacao": "Valor (R$)", "tipo_bonificacao": "Tipo"},
+                    )
+                    st.plotly_chart(fig_bonificacoes, use_container_width=True)
+                else:
+                    st.info("Não há bonificações para os filtros selecionados.")
 
             st.markdown("---")
             metrics_dict = {
@@ -7540,6 +7536,10 @@ else:
                 with _tf2: _t_forn_sel = st.selectbox("Fornecedor", _troca_forns, key="bi_troca_forn")
                 with _tf3: _t_status_sel = st.selectbox("Status da Troca", _troca_status, key="bi_troca_status")
                 with _tf4: _t_periodo_sel = st.selectbox("Período", ["Todo o histórico", "Últimos 30 dias", "Últimos 90 dias", "Ano atual"], key="bi_troca_periodo")
+                gerar_grafico_trocas = _bi_grafico_solicitado(
+                    "bi_trocas",
+                    (_t_loja_sel, _t_forn_sel, _t_status_sel, _t_periodo_sel),
+                )
                 if _t_loja_sel != "TODAS AS LOJAS": df_trocas_bi = df_trocas_bi[df_trocas_bi["setor_loja"] == _t_loja_sel]
                 if _t_forn_sel != "TODOS OS FORNECEDORES": df_trocas_bi = df_trocas_bi[df_trocas_bi["fornecedor"] == _t_forn_sel]
                 if _t_status_sel != "TODOS OS STATUS": df_trocas_bi = df_trocas_bi[df_trocas_bi["status"].fillna("Troca pendente") == _t_status_sel]
@@ -7561,38 +7561,24 @@ else:
                     _km2.metric("Produtos / Quantidade", fmt_ptbr(_qtd_troca_bi, 2))
                     _km3.metric("Fornecedores envolvidos", _forn_troca_bi)
                     _km4.metric("Trocas pendentes", _pend_troca_bi)
-                    st.markdown("---")
-                    _tg1, _tg2 = st.columns(2)
-                    with _tg1:
-                        st.markdown("#### Evolução mensal das trocas")
-                        _tm = df_trocas_bi.dropna(subset=["data_dt"]).copy()
-                        if not _tm.empty:
-                            _tm["Mês"] = _tm["data_dt"].dt.to_period("M").astype(str)
-                            _tm_count = _tm.groupby("Mês")["id"].nunique().reset_index(name="Trocas")
-                            st.plotly_chart(px.line(_tm_count, x="Mês", y="Trocas", markers=True, title="Quantidade de controles por mês"), use_container_width=True)
-                    with _tg2:
-                        st.markdown("#### Distribuição por status")
-                        _ts = df_trocas_bi.assign(Status=df_trocas_bi["status"].fillna("Troca pendente")).groupby("Status")["id"].nunique().reset_index(name="Registros")
-                        st.plotly_chart(px.pie(_ts, names="Status", values="Registros", hole=0.42), use_container_width=True)
-                    _tg3, _tg4 = st.columns(2)
-                    with _tg3:
-                        st.markdown("#### Trocas por loja / setor")
-                        _tl = df_trocas_bi.groupby("setor_loja")["id"].nunique().reset_index(name="Trocas").sort_values("Trocas", ascending=False)
-                        st.plotly_chart(px.bar(_tl, x="setor_loja", y="Trocas", text_auto=True), use_container_width=True)
-                    with _tg4:
-                        st.markdown("#### Fornecedores com mais trocas")
-                        _tf = df_trocas_bi.groupby("fornecedor")["id"].nunique().reset_index(name="Trocas").sort_values("Trocas", ascending=False).head(10)
-                        st.plotly_chart(px.bar(_tf, x="fornecedor", y="Trocas", text_auto=True), use_container_width=True)
-                    if not _troca_itens_filtrados.empty:
-                        _tg5, _tg6 = st.columns(2)
-                        with _tg5:
-                            st.markdown("#### Produtos mais trocados por quantidade")
-                            _tp = _troca_itens_filtrados.groupby("descricao_produto")["quantidade"].sum().reset_index().sort_values("quantidade", ascending=False).head(10)
-                            st.plotly_chart(px.bar(_tp, x="descricao_produto", y="quantidade", text_auto=".2f"), use_container_width=True)
-                        with _tg6:
-                            st.markdown("#### Quantidade por unidade")
-                            _tu = _troca_itens_filtrados.groupby("unidade")["quantidade"].sum().reset_index()
-                            st.plotly_chart(px.pie(_tu, names="unidade", values="quantidade", hole=0.4), use_container_width=True)
+                    if gerar_grafico_trocas:
+                        st.markdown("---")
+                        st.markdown("#### Quantidade de trocas por loja")
+                        resumo_trocas = (
+                            df_trocas_bi.groupby("setor_loja")["id"]
+                            .nunique()
+                            .reset_index(name="Trocas")
+                            .sort_values("Trocas", ascending=False)
+                        )
+                        st.plotly_chart(
+                            px.bar(
+                                resumo_trocas,
+                                x="setor_loja",
+                                y="Trocas",
+                                labels={"setor_loja": "Loja / Setor"},
+                            ),
+                            use_container_width=True,
+                        )
                     st.markdown("#### Relação de controles de Troca por Troca")
                     _troca_tabela_bi = df_trocas_bi[["numero_controle", "data_operacao", "setor_loja", "fornecedor", "conferente", "status"]].rename(columns={"numero_controle":"Controle", "data_operacao":"Data", "setor_loja":"Loja / Setor", "fornecedor":"Fornecedor", "conferente":"Responsável", "status":"Status"})
                     _mostrar_tabela_paginada(_troca_tabela_bi, "bi_trocas_controles", "Controles de troca")
