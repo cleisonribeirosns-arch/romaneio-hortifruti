@@ -1,5 +1,5 @@
 import base64
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 import time as time_module
 import io
 import os
@@ -18,6 +18,7 @@ import unicodedata
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 from urllib.parse import quote
+from bi_support import build_receipt_summary_queries, pagination_bounds
 
 def _nome_arquivo_seguro(valor, padrao="anexo"):
     texto = unicodedata.normalize("NFKD", str(valor or "")).encode("ascii", "ignore").decode("ascii")
@@ -1764,8 +1765,11 @@ def _mostrar_tabela_paginada(df, chave, rotulo):
         key=tamanho_key,
     )
     total = len(df)
-    total_paginas = max(1, (total + tamanho - 1) // tamanho)
-    pagina = min(max(1, int(st.session_state.get(pagina_key, 1))), total_paginas)
+    pagina, total_paginas, inicio, tamanho = pagination_bounds(
+        st.session_state.get(pagina_key, 1),
+        tamanho,
+        total,
+    )
     st.session_state[pagina_key] = pagina
 
     col_anterior, col_info, col_proxima = st.columns([1, 3, 1])
@@ -1777,8 +1781,59 @@ def _mostrar_tabela_paginada(df, chave, rotulo):
         st.session_state[pagina_key] = pagina + 1
         st.rerun()
 
-    inicio = (pagina - 1) * tamanho
     st.dataframe(df.iloc[inicio:inicio + tamanho], use_container_width=True, hide_index=True)
+
+def _controles_paginacao_bi(chave, total, filtros):
+    pagina_key = f"{chave}_pagina"
+    filtro_key = f"{chave}_filtros_pagina"
+    filtros_serializados = json.dumps([str(valor) for valor in filtros], ensure_ascii=False)
+    if st.session_state.get(filtro_key) != filtros_serializados:
+        st.session_state[filtro_key] = filtros_serializados
+        st.session_state[pagina_key] = 1
+
+    tamanho_key = f"{chave}_tamanho"
+    tamanho = st.selectbox("Linhas por página", [25, 50, 100], key=tamanho_key)
+    pagina, total_paginas, inicio, limite = pagination_bounds(
+        st.session_state.get(pagina_key, 1),
+        tamanho,
+        total,
+    )
+    st.session_state[pagina_key] = pagina
+
+    col_anterior, col_info, col_proxima = st.columns([1, 3, 1])
+    if col_anterior.button("← Anterior", key=f"{chave}_anterior", disabled=pagina <= 1):
+        st.session_state[pagina_key] = pagina - 1
+        st.rerun()
+    col_info.markdown(f"**Página {pagina}/{total_paginas} — {total} registros**")
+    if col_proxima.button("Próxima →", key=f"{chave}_proxima", disabled=pagina >= total_paginas):
+        st.session_state[pagina_key] = pagina + 1
+        st.rerun()
+    return limite, inicio
+
+def _consultar_consolidacao_recebimento_bi(filtros, limite, offset, contar=False):
+    conn, db_type = get_db_connection()
+    try:
+        count_query, count_params, page_query, page_params = build_receipt_summary_queries(
+            db_type,
+            filtros,
+            limite,
+            offset,
+        )
+        inicio = time_module.perf_counter()
+        total = None
+        if contar:
+            cursor = conn.cursor()
+            cursor.execute(count_query, count_params)
+            total = int(cursor.fetchone()[0])
+            resultado = pd.DataFrame()
+        else:
+            resultado = pd.read_sql_query(page_query, conn, params=page_params)
+        duracao_ms = (time_module.perf_counter() - inicio) * 1000
+        total_log = total if total is not None else "contagem omitida"
+        print(f"[PERF] BI consolidação paginada: {duracao_ms:.0f} ms; {len(resultado)}/{total_log} linhas")
+        return resultado, total
+    finally:
+        conn.close()
 
 def _bi_grafico_solicitado(chave, filtros):
     estado_key = f"{chave}_filtros_gerados"
@@ -1789,6 +1844,10 @@ def _bi_grafico_solicitado(chave, filtros):
         return True
     st.info("Selecione os filtros desejados e clique em **Gerar/atualizar gráfico** para criar a análise.")
     return False
+
+@st.cache_data(ttl=300, max_entries=8, show_spinner=False)
+def _bi_csv_cached(dataframe):
+    return dataframe.to_csv(index=False, sep=";").encode("utf-8-sig")
 
 def _r2(valor):
     """Arredonda em centavos, evitando resíduos de ponto flutuante (ex.: 4207.159999999)."""
@@ -2660,24 +2719,282 @@ def _carregar_dados_baixa_operacional_cached():
 
 @st.cache_data(ttl=120, show_spinner=False)
 @_fallback_ultimo_valor_bom
-def _carregar_dados_bi_cached():
+def _carregar_bi_recebimento_cached():
     conn, _ = get_db_connection()
     try:
         inicio = time_module.perf_counter()
-        df_roms = _ler_consulta_bi(conn, "romaneios", "SELECT id, numero_romaneio, loja, loja_origem, loja_destino, data_recebimento, fornecedor, codigo_fornecedor, conferente, pagamento_a_vista, data_pagamento, status_nota, tipo_operacao, observacoes FROM romaneios ORDER BY id DESC")
-        df_itens = _ler_consulta_bi(conn, "itens de romaneio", "SELECT romaneio_id, produto, quantidade, unidade, valor_unitario, valor_total FROM romaneio_itens")
-        df_bonf_rel = _ler_consulta_bi(conn, "bonificacoes", "SELECT id, loja, data_entrada, valor_bonificacao, status, produto_hortifruti, tipo_bonificacao FROM bonificacoes ORDER BY id DESC")
-        df_baixas_rel = _ler_consulta_bi(conn, "baixas", "SELECT id, loja_baixa, data_baixa, produto_hortifruti, quantidade_kg_cx, valor_total_avaria FROM baixas_avarias ORDER BY id DESC")
-        df_trocas_rel = _ler_consulta_bi(conn, "trocas", "SELECT id, numero_controle, data_operacao, setor_loja, fornecedor, codigo_fornecedor, conferente, observacoes, status, criado_em FROM troca_avarias ORDER BY id DESC")
-        df_troca_itens_rel = _ler_consulta_bi(conn, "itens de troca", "SELECT troca_id, codigo_produto, descricao_produto, quantidade, unidade FROM troca_avarias_itens")
-        print(
-            "[PERF] BI carga completa: "
-            f"{(time_module.perf_counter() - inicio) * 1000:.0f} ms; "
-            f"{sum(map(len, (df_roms, df_itens, df_bonf_rel, df_baixas_rel, df_trocas_rel, df_troca_itens_rel)))} linhas"
+        dados = (
+            _ler_consulta_bi(
+                conn,
+                "opções de romaneio",
+                "SELECT 'loja' AS tipo, loja AS valor FROM romaneios WHERE loja IS NOT NULL "
+                "UNION SELECT 'destino', loja_destino FROM romaneios WHERE loja_destino IS NOT NULL "
+                "UNION SELECT 'data', data_recebimento FROM romaneios WHERE data_recebimento IS NOT NULL "
+                "UNION SELECT 'fornecedor', fornecedor FROM romaneios WHERE fornecedor IS NOT NULL "
+                "UNION SELECT 'conferente', conferente FROM romaneios WHERE conferente IS NOT NULL",
+            ),
+            _ler_consulta_bi(conn, "opções de produtos", "SELECT DISTINCT produto FROM romaneio_itens ORDER BY produto"),
         )
-        return df_roms, df_itens, df_bonf_rel, df_baixas_rel, df_trocas_rel, df_troca_itens_rel
+        print(f"[PERF] Opções BI recebimento em {(time_module.perf_counter() - inicio) * 1000:.0f} ms")
+        return dados
     finally:
         conn.close()
+
+@st.cache_data(ttl=90, show_spinner=False)
+@_fallback_ultimo_valor_bom
+def _consultar_dados_recebimento_bi(filtros):
+    conn, db_type = get_db_connection()
+    try:
+        inicio = time_module.perf_counter()
+        ph = "%s" if db_type == "postgres" else "?"
+        data_r = (
+            "TO_DATE(SPLIT_PART(COALESCE(r.data_recebimento, ''), ' ', 1), 'DD/MM/YYYY')"
+            if db_type == "postgres"
+            else "DATE(SUBSTR(r.data_recebimento, 7, 4) || '-' || SUBSTR(r.data_recebimento, 4, 2) || '-' || SUBSTR(r.data_recebimento, 1, 2))"
+        )
+        data_b = (
+            "TO_DATE(SPLIT_PART(COALESCE(data_baixa, ''), ' ', 1), 'DD/MM/YYYY')"
+            if db_type == "postgres"
+            else "DATE(SUBSTR(data_baixa, 7, 4) || '-' || SUBSTR(data_baixa, 4, 2) || '-' || SUBSTR(data_baixa, 1, 2))"
+        )
+        tipo, loja, produto, data_inicio, data_fim, fornecedor, conferente = filtros
+        where_r, params_r = [], []
+        if tipo != "TODOS OS TIPOS":
+            where_r.append(f"LOWER(COALESCE(r.tipo_operacao, '')) LIKE LOWER({ph})")
+            params_r.append(f"%{tipo}%")
+        if loja != "TODAS AS LOJAS":
+            where_r.append(f"(LOWER(COALESCE(r.loja, '')) LIKE LOWER({ph}) OR LOWER(COALESCE(r.loja_destino, '')) LIKE LOWER({ph}))")
+            params_r.extend((f"%{loja}%", f"%{loja}%"))
+        if produto != "TODOS OS PRODUTOS":
+            where_r.append(f"i.produto = {ph}")
+            params_r.append(produto)
+        if fornecedor != "TODOS OS FORNECEDORES":
+            where_r.append(f"COALESCE(r.fornecedor, '') = {ph}")
+            params_r.append(fornecedor)
+        if conferente != "TODOS OS CONFERENTES":
+            where_r.append(f"COALESCE(r.conferente, '') = {ph}")
+            params_r.append(conferente)
+        if data_inicio and data_fim:
+            where_r.append(f"{data_r} BETWEEN {ph} AND {ph}")
+            params_r.extend((data_inicio, data_fim))
+
+        where_b, params_b = [], []
+        if loja != "TODAS AS LOJAS":
+            where_b.append(f"LOWER(COALESCE(loja_baixa, '')) LIKE LOWER({ph})")
+            params_b.append(f"%{loja}%")
+        if produto != "TODOS OS PRODUTOS":
+            where_b.append(f"produto_hortifruti = {ph}")
+            params_b.append(produto)
+        if data_inicio and data_fim:
+            where_b.append(f"{data_b} BETWEEN {ph} AND {ph}")
+            params_b.extend((data_inicio, data_fim))
+
+        where_r_sql = f" WHERE {' AND '.join(where_r)}" if where_r else ""
+        where_b_sql = f" WHERE {' AND '.join(where_b)}" if where_b else ""
+        query_r = f"""
+            SELECT i.romaneio_id, i.produto, i.quantidade, i.unidade, i.valor_unitario, i.valor_total,
+                   r.id, r.numero_romaneio, r.loja, r.loja_origem, r.loja_destino,
+                   r.data_recebimento, r.fornecedor, r.codigo_fornecedor, r.conferente,
+                   r.pagamento_a_vista, r.data_pagamento, r.status_nota, r.tipo_operacao, r.observacoes
+            FROM romaneio_itens i JOIN romaneios r ON r.id = i.romaneio_id
+            {where_r_sql}
+        """
+        query_b = f"""
+            SELECT id, loja_baixa, data_baixa, produto_hortifruti,
+                   quantidade_kg_cx, valor_total_avaria
+            FROM baixas_avarias{where_b_sql}
+        """
+        df_receb = pd.read_sql_query(query_r, conn, params=tuple(params_r))
+        df_baixas = pd.read_sql_query(query_b, conn, params=tuple(params_b))
+        print(
+            f"[PERF] BI recebimento filtrado: {(time_module.perf_counter() - inicio) * 1000:.0f} ms; "
+            f"{len(df_receb)} itens, {len(df_baixas)} baixas"
+        )
+        return df_receb, df_baixas
+    finally:
+        conn.close()
+
+@st.cache_data(ttl=120, show_spinner=False)
+@_fallback_ultimo_valor_bom
+def _carregar_bi_bonificacoes_cached():
+    conn, _ = get_db_connection()
+    try:
+        inicio = time_module.perf_counter()
+        dados = (
+            _ler_consulta_bi(
+                conn,
+                "lojas do BI de bonificações",
+                "SELECT loja AS valor FROM bonificacoes WHERE loja IS NOT NULL "
+                "UNION SELECT loja_baixa FROM baixas_avarias WHERE loja_baixa IS NOT NULL ORDER BY valor",
+            ),
+            _ler_consulta_bi(
+                conn,
+                "produtos do BI de bonificações",
+                "SELECT produto_hortifruti AS valor FROM bonificacoes WHERE produto_hortifruti IS NOT NULL "
+                "UNION SELECT produto_hortifruti FROM baixas_avarias WHERE produto_hortifruti IS NOT NULL ORDER BY valor",
+            ),
+        )
+        print(f"[PERF] Opções BI bonificações em {(time_module.perf_counter() - inicio) * 1000:.0f} ms")
+        return dados
+    finally:
+        conn.close()
+
+@st.cache_data(ttl=90, show_spinner=False)
+@_fallback_ultimo_valor_bom
+def _consultar_dados_bonificacoes_bi(filtros):
+    conn, db_type = get_db_connection()
+    try:
+        inicio = time_module.perf_counter()
+        ph = "%s" if db_type == "postgres" else "?"
+        data_bonf = (
+            "TO_DATE(SPLIT_PART(COALESCE(data_entrada, ''), ' ', 1), 'DD/MM/YYYY')"
+            if db_type == "postgres"
+            else "DATE(SUBSTR(data_entrada, 7, 4) || '-' || SUBSTR(data_entrada, 4, 2) || '-' || SUBSTR(data_entrada, 1, 2))"
+        )
+        data_baixa = (
+            "TO_DATE(SPLIT_PART(COALESCE(data_baixa, ''), ' ', 1), 'DD/MM/YYYY')"
+            if db_type == "postgres"
+            else "DATE(SUBSTR(data_baixa, 7, 4) || '-' || SUBSTR(data_baixa, 4, 2) || '-' || SUBSTR(data_baixa, 1, 2))"
+        )
+        loja, produto, tipo, periodo = filtros
+        hoje = datetime.now(ZoneInfo("America/Manaus")).date()
+        data_minima = None
+        if periodo == "Últimos 30 dias":
+            data_minima = hoje - timedelta(days=30)
+        elif periodo == "Últimos 90 dias":
+            data_minima = hoje - timedelta(days=90)
+        elif periodo == "Ano Atual":
+            data_minima = date(hoje.year, 1, 1)
+
+        where_bonf, params_bonf = [], []
+        if loja != "TODAS AS LOJAS":
+            where_bonf.append(f"loja = {ph}")
+            params_bonf.append(loja)
+        if produto != "TODOS OS PRODUTOS":
+            where_bonf.append(f"produto_hortifruti = {ph}")
+            params_bonf.append(produto)
+        if tipo != "TODOS":
+            where_bonf.append(f"tipo_bonificacao = {ph}")
+            params_bonf.append(tipo)
+        if data_minima:
+            where_bonf.append(f"{data_bonf} >= {ph}")
+            params_bonf.append(data_minima)
+
+        where_baixas, params_baixas = [], []
+        if loja != "TODAS AS LOJAS":
+            where_baixas.append(f"loja_baixa = {ph}")
+            params_baixas.append(loja)
+        if produto != "TODOS OS PRODUTOS":
+            where_baixas.append(f"produto_hortifruti = {ph}")
+            params_baixas.append(produto)
+        if data_minima:
+            where_baixas.append(f"{data_baixa} >= {ph}")
+            params_baixas.append(data_minima)
+
+        where_bonf_sql = f" WHERE {' AND '.join(where_bonf)}" if where_bonf else ""
+        where_baixas_sql = f" WHERE {' AND '.join(where_baixas)}" if where_baixas else ""
+        df_bonf = pd.read_sql_query(
+            "SELECT id, loja, data_entrada, valor_bonificacao, status, produto_hortifruti, tipo_bonificacao "
+            f"FROM bonificacoes{where_bonf_sql} ORDER BY id DESC",
+            conn,
+            params=tuple(params_bonf),
+        )
+        df_baixas = pd.read_sql_query(
+            "SELECT id, loja_baixa, data_baixa, produto_hortifruti, quantidade_kg_cx, valor_total_avaria "
+            f"FROM baixas_avarias{where_baixas_sql} ORDER BY id DESC",
+            conn,
+            params=tuple(params_baixas),
+        )
+        print(f"[PERF] BI bonificações filtrado em {(time_module.perf_counter() - inicio) * 1000:.0f} ms")
+        return df_bonf, df_baixas
+    finally:
+        conn.close()
+
+@st.cache_data(ttl=120, show_spinner=False)
+@_fallback_ultimo_valor_bom
+def _carregar_bi_trocas_cached():
+    conn, _ = get_db_connection()
+    try:
+        inicio = time_module.perf_counter()
+        opcoes = _ler_consulta_bi(
+            conn,
+            "opções de trocas",
+            "SELECT DISTINCT setor_loja, fornecedor, status FROM troca_avarias",
+        )
+        print(f"[PERF] Opções BI trocas em {(time_module.perf_counter() - inicio) * 1000:.0f} ms")
+        return opcoes
+    finally:
+        conn.close()
+
+@st.cache_data(ttl=90, show_spinner=False)
+@_fallback_ultimo_valor_bom
+def _consultar_dados_trocas_bi(filtros):
+    conn, db_type = get_db_connection()
+    try:
+        inicio = time_module.perf_counter()
+        ph = "%s" if db_type == "postgres" else "?"
+        data_operacao = (
+            "TO_DATE(SPLIT_PART(COALESCE(t.data_operacao, ''), ' ', 1), 'DD/MM/YYYY')"
+            if db_type == "postgres"
+            else "DATE(SUBSTR(t.data_operacao, 7, 4) || '-' || SUBSTR(t.data_operacao, 4, 2) || '-' || SUBSTR(t.data_operacao, 1, 2))"
+        )
+        loja, fornecedor, status, periodo = filtros
+        hoje = datetime.now(ZoneInfo("America/Manaus")).date()
+        data_minima = None
+        if periodo == "Últimos 30 dias":
+            data_minima = hoje - timedelta(days=30)
+        elif periodo == "Últimos 90 dias":
+            data_minima = hoje - timedelta(days=90)
+        elif periodo == "Ano atual":
+            data_minima = date(hoje.year, 1, 1)
+
+        where, params = [], []
+        if loja != "TODAS AS LOJAS":
+            where.append(f"t.setor_loja = {ph}")
+            params.append(loja)
+        if fornecedor != "TODOS OS FORNECEDORES":
+            where.append(f"t.fornecedor = {ph}")
+            params.append(fornecedor)
+        if status != "TODOS OS STATUS":
+            where.append(f"COALESCE(t.status, 'Troca pendente') = {ph}")
+            params.append(status)
+        if data_minima:
+            where.append(f"{data_operacao} >= {ph}")
+            params.append(data_minima)
+        where_sql = f" WHERE {' AND '.join(where)}" if where else ""
+        df_trocas = pd.read_sql_query(
+            "SELECT t.id, t.numero_controle, t.data_operacao, t.setor_loja, t.fornecedor, "
+            "t.codigo_fornecedor, t.conferente, t.observacoes, "
+            "COALESCE(t.status, 'Troca pendente') AS status, t.criado_em "
+            f"FROM troca_avarias t{where_sql} ORDER BY t.id DESC",
+            conn,
+            params=tuple(params),
+        )
+        total_quantidade = pd.read_sql_query(
+            "SELECT COALESCE(SUM(i.quantidade), 0) AS total "
+            "FROM troca_avarias_itens i JOIN troca_avarias t ON t.id = i.troca_id"
+            f"{where_sql}",
+            conn,
+            params=tuple(params),
+        ).iloc[0]["total"]
+        print(
+            f"[PERF] BI trocas filtrado: {(time_module.perf_counter() - inicio) * 1000:.0f} ms; "
+            f"{len(df_trocas)} controles"
+        )
+        return df_trocas, float(total_quantidade or 0)
+    finally:
+        conn.close()
+
+def _limpar_cache_bi():
+    for carregador in (
+        _carregar_bi_recebimento_cached,
+        _carregar_bi_bonificacoes_cached,
+        _carregar_bi_trocas_cached,
+        _consultar_dados_recebimento_bi,
+        _consultar_dados_bonificacoes_bi,
+        _consultar_dados_trocas_bi,
+    ):
+        carregador.clear()
 
 def remover_fundo_branco(caminho_imagem):
     if not caminho_imagem or not os.path.exists(caminho_imagem):
@@ -5193,7 +5510,7 @@ else:
                     for _it in st.session_state["troca_itens_digitais"]:
                         _sql_i="INSERT INTO troca_avarias_itens (troca_id,codigo_produto,descricao_produto,quantidade,unidade) VALUES (%s,%s,%s,%s,%s)" if _db_t=="postgres" else "INSERT INTO troca_avarias_itens (troca_id,codigo_produto,descricao_produto,quantidade,unidade) VALUES (?,?,?,?,?)"
                         _cur_t.execute(_sql_i,(_id_t,_it["codigo"],_it["descricao"],_it["quantidade"],_it["unidade"]))
-                    _conn_t.commit(); _carregar_dados_bi_cached.clear()
+                    _conn_t.commit(); _limpar_cache_bi()
                     st.session_state["ultimo_pdf_troca_bytes"]=_pdf_termo_troca(_dados,st.session_state["troca_itens_digitais"],_sig_r_b64,_sig_f_b64)
                     st.session_state["ultimo_num_troca"]=_dados["numero"]
                     _link_foto_troca_drive, _erro_foto_troca_drive = enviar_anexo_google_drive(
@@ -5696,7 +6013,7 @@ else:
 
                         conn.commit()
                         _carregar_romaneios_e_totais_cached.clear()
-                        _carregar_dados_bi_cached.clear()
+                        _limpar_cache_bi()
 
                         romaneio_dict_atual = {
                             "numero_romaneio": num_rom_final, "data_recebimento": data_rec_str,
@@ -5952,7 +6269,7 @@ else:
                                                             else:
                                                                 _chat_rom_ok=True
                                                             _carregar_romaneios_e_totais_cached.clear()
-                                                            _carregar_dados_bi_cached.clear()
+                                                            _limpar_cache_bi()
                                                             if _chat_rom_ok: st.success("Status atualizado com sucesso e aviso incluído na conversa do romaneio.")
                                                             else: st.warning("Status atualizado, mas o Google Chat não confirmou o aviso. Confira os Logs/Secrets.")
                                                             st.rerun()
@@ -5997,7 +6314,7 @@ else:
                                                                 cur_del.execute("DELETE FROM romaneios WHERE id = %s" if db_t_del == "postgres" else "DELETE FROM romaneios WHERE id = ?", (r_id_del,))
                                                                 conn_del.commit()
                                                                 _carregar_romaneios_e_totais_cached.clear()
-                                                                _carregar_dados_bi_cached.clear()
+                                                                _limpar_cache_bi()
                                                                 st.success("Excluído com sucesso!")
                                                                 st.rerun()
                                                             except Exception as e:
@@ -6062,7 +6379,7 @@ else:
                                                                     )
                                                                 conn_urom.commit()
                                                                 _carregar_romaneios_e_totais_cached.clear()
-                                                                _carregar_dados_bi_cached.clear()
+                                                                _limpar_cache_bi()
                                                                 link_anexo_rom_edit = None
                                                                 erro_anexo_rom_edit = None
                                                                 if novo_anexo_rom_up and b_up_rom:
@@ -6186,7 +6503,7 @@ else:
                                 conn_b.commit()
                                 _carregar_bonificacoes_cached.clear()
                                 _carregar_dados_baixa_operacional_cached.clear()
-                                _carregar_dados_bi_cached.clear()
+                                _limpar_cache_bi()
                                 link_anexo_bonf_chat = None
                                 erro_anexo_bonf_chat = None
                                 if anexo_bonf:
@@ -6386,7 +6703,7 @@ else:
                                 conn_up_dir.commit()
                                 _carregar_bonificacoes_cached.clear()
                                 _carregar_dados_baixa_operacional_cached.clear()
-                                _carregar_dados_bi_cached.clear()
+                                _limpar_cache_bi()
                                 link_anexo_bonf_atualizado = None
                                 erro_anexo_bonf_atualizado = None
                                 if novo_anexo_up and bytes_up:
@@ -6477,7 +6794,7 @@ else:
                                 conn_del_b.commit()
                                 _carregar_bonificacoes_cached.clear()
                                 _carregar_dados_baixa_operacional_cached.clear()
-                                _carregar_dados_bi_cached.clear()
+                                _limpar_cache_bi()
                                 st.success("Bonificação excluída com sucesso!")
                                 st.rerun()
                             except Exception as e:
@@ -6578,7 +6895,7 @@ else:
                 conn_b_all.commit()
                 _carregar_dados_baixa_operacional_cached.clear()
                 _carregar_bonificacoes_cached.clear()
-                _carregar_dados_bi_cached.clear()
+                _limpar_cache_bi()
             except Exception:
                 conn_b_all.rollback()
             finally:
@@ -6899,7 +7216,7 @@ else:
                                     _carregar_baixas_avarias_cached.clear()
                                     _carregar_dados_baixa_operacional_cached.clear()
                                     _carregar_bonificacoes_cached.clear()
-                                    _carregar_dados_bi_cached.clear()
+                                    _limpar_cache_bi()
 
                                     if not ref_transf_limpa and is_loja_02:
                                         _linha_transf_chat = "Nota de transferência de bonificação: Não se aplica (entrada direta na Loja 02)\n"
@@ -7218,7 +7535,7 @@ else:
                                         _carregar_baixas_avarias_cached.clear()
                                         _carregar_dados_baixa_operacional_cached.clear()
                                         _carregar_bonificacoes_cached.clear()
-                                        _carregar_dados_bi_cached.clear()
+                                        _limpar_cache_bi()
                                         link_anexo_baixa_atualizado = None
                                         erro_anexo_baixa_atualizado = None
                                         if novo_anexo_bx_up and bytes_bx_up:
@@ -7283,7 +7600,7 @@ else:
                                         _carregar_baixas_avarias_cached.clear()
                                         _carregar_dados_baixa_operacional_cached.clear()
                                         _carregar_bonificacoes_cached.clear()
-                                        _carregar_dados_bi_cached.clear()
+                                        _limpar_cache_bi()
                                         st.success("Baixa excluída com sucesso!")
                                         st.session_state["_limpar_selecao_baixa_editada"] = True
                                         st.rerun()
@@ -7298,67 +7615,64 @@ else:
     elif menu == "Relatórios & Gráficos" and is_admin:
         with spinner_supernova("Carregando relatórios e BI..."):
             st.title("📊 Relatórios & Business Intelligence (BI) Executive")
-        tab_bi_receb, tab_bi_bonf_avaria, tab_bi_trocas = st.tabs([
+        aba_bi = st.radio("Área do BI", [
             "📋 BI de Recebimento de Cargas",
             "📈 BI Bonificações, Transferências & Prevenção de Perdas",
             "🔄 BI Troca por Troca"
-        ])
-        inicio_carga_bi = time_module.perf_counter()
-        df_roms, df_itens, df_bonf_rel, df_baixas_rel, df_trocas_rel, df_troca_itens_rel = _carregar_dados_bi_cached()
-        duracao_carga_bi = time_module.perf_counter() - inicio_carga_bi
-        df_roms = df_roms.copy()
-        df_itens = df_itens.copy()
-        df_bonf_rel = df_bonf_rel.copy()
-        df_baixas_rel = df_baixas_rel.copy()
-        st.caption(
-            f"Leitura do BI: {duracao_carga_bi:.2f} s "
-            f"({sum(map(len, (df_roms, df_itens, df_bonf_rel, df_baixas_rel, df_trocas_rel, df_troca_itens_rel))):,} registros carregados)."
-        )
+        ], horizontal=True, key="bi_area_selecionada")
 
-        with tab_bi_receb:
-            if df_roms.empty or df_itens.empty:
+        if aba_bi == "📋 BI de Recebimento de Cargas":
+            inicio_carga_bi = time_module.perf_counter()
+            df_roms_opcoes, df_itens_opcoes = _carregar_bi_recebimento_cached()
+            duracao_carga_bi = time_module.perf_counter() - inicio_carga_bi
+            st.caption(f"Leitura das opções do BI: {duracao_carga_bi:.2f} s.")
+            if df_roms_opcoes.empty or df_itens_opcoes.empty:
                 st.warning("Ainda não existem dados de recebimento cadastrados.")
             else:
-                df_roms['data_dt'] = pd.to_datetime(df_roms['data_recebimento'], format='%d/%m/%Y', errors='coerce')
-                df_full = df_itens.merge(df_roms, left_on='romaneio_id', right_on='id', suffixes=('_item', '_romaneio'))
+                def _opcoes_romaneio(tipo):
+                    return df_roms_opcoes.loc[df_roms_opcoes["tipo"] == tipo, "valor"].dropna().astype(str)
+
+                datas_romaneio = pd.to_datetime(
+                    _opcoes_romaneio("data").str.split(" ").str[0],
+                    format="%d/%m/%Y",
+                    errors="coerce",
+                )
 
                 st.markdown("### 🔍 Filtros da Análise Gerencial (Período Livre)")
                 col_f0, col_f1, col_f2, col_f3, col_f4, col_f5, col_f6 = st.columns([1.2, 1, 1, 1, 1, 1, 1])
                 with col_f0:
                     lista_tipos_op_bi = ["TODOS OS TIPOS", "Compra", "Bonificação", "Transferência", "Transferência/Bonificação", "Troca por Troca"]
                     tipo_op_bi_sel = st.selectbox("Tipo de Operação", options=lista_tipos_op_bi, index=0, key="rel_filter_tipo_op")
-                with col_f1: loja_sel = st.selectbox("Filtrar por Loja", ["TODAS AS LOJAS"] + list(df_roms["loja"].unique()), placeholder="", key="rel_filter_loja")
-                with col_f2: prod_sel = st.selectbox("Filtrar por Produto", ["TODOS OS PRODUTOS"] + sorted(list(df_itens["produto"].unique())), placeholder="", key="rel_filter_prod")
+                lojas_disponiveis = sorted(set(_opcoes_romaneio("loja")).union(_opcoes_romaneio("destino")))
+                with col_f1: loja_sel = st.selectbox("Filtrar por Loja", ["TODAS AS LOJAS"] + lojas_disponiveis, placeholder="", key="rel_filter_loja")
+                with col_f2: prod_sel = st.selectbox("Filtrar por Produto", ["TODOS OS PRODUTOS"] + df_itens_opcoes["produto"].dropna().astype(str).tolist(), placeholder="", key="rel_filter_prod")
                 with col_f3:
-                    dt_min = df_roms['data_dt'].min() if not df_roms['data_dt'].isna().all() else datetime(1900, 1, 1).date()
+                    dt_min = datas_romaneio.min() if not datas_romaneio.isna().all() else datetime(1900, 1, 1).date()
                     dt_inicio = seletor_data_unificado("Data Início", "bi_ini")
                 with col_f4:
-                    dt_max = df_roms['data_dt'].max() if not df_roms['data_dt'].isna().all() else datetime.now(ZoneInfo("America/Manaus"))
+                    dt_max = datas_romaneio.max() if not datas_romaneio.isna().all() else datetime.now(ZoneInfo("America/Manaus"))
                     dt_fim = seletor_data_unificado("Data Fim", "bi_fim")
                 with col_f5:
-                    fornecedores_bi = ["TODOS OS FORNECEDORES"] + sorted(df_roms["fornecedor"].fillna("").astype(str).loc[lambda x: x.str.strip() != ""].unique().tolist())
+                    fornecedores_bi = ["TODOS OS FORNECEDORES"] + sorted(_opcoes_romaneio("fornecedor").loc[lambda x: x.str.strip() != ""].unique().tolist())
                     fornecedor_bi_sel = st.selectbox("Fornecedor", fornecedores_bi, key="rel_filter_fornecedor")
                 with col_f6:
-                    conferentes_bi = ["TODOS OS CONFERENTES"] + sorted(df_roms["conferente"].fillna("").astype(str).loc[lambda x: x.str.strip() != ""].unique().tolist())
+                    conferentes_bi = ["TODOS OS CONFERENTES"] + sorted(_opcoes_romaneio("conferente").loc[lambda x: x.str.strip() != ""].unique().tolist())
                     conferente_bi_sel = st.selectbox("Conferente", conferentes_bi, key="rel_filter_conferente")
                 gerar_grafico_recebimento = _bi_grafico_solicitado(
                     "bi_recebimento",
                     (tipo_op_bi_sel, loja_sel, prod_sel, dt_inicio, dt_fim, fornecedor_bi_sel, conferente_bi_sel),
                 )
 
-                df_filtrado = df_full.copy()
-                if tipo_op_bi_sel != "TODOS OS TIPOS":
-                    df_filtrado = df_filtrado[df_filtrado["tipo_operacao"].str.contains(tipo_op_bi_sel, case=False, na=False)]
-                if loja_sel != "TODAS AS LOJAS":
-                    df_filtrado = df_filtrado[df_filtrado["loja"].str.contains(loja_sel, case=False, na=False) | df_filtrado.get("loja_destino", pd.Series(dtype=str)).str.contains(loja_sel, case=False, na=False)]
-                if prod_sel != "TODOS OS PRODUTOS":
-                    df_filtrado = df_filtrado[df_filtrado["produto"] == prod_sel]
-                if fornecedor_bi_sel != "TODOS OS FORNECEDORES":
-                    df_filtrado = df_filtrado[df_filtrado["fornecedor"].fillna("").astype(str) == fornecedor_bi_sel]
-                if conferente_bi_sel != "TODOS OS CONFERENTES":
-                    df_filtrado = df_filtrado[df_filtrado["conferente"].fillna("").astype(str) == conferente_bi_sel]
-                if dt_inicio and dt_fim:
-                    df_filtrado = df_filtrado[(df_filtrado["data_dt"] >= pd.to_datetime(dt_inicio)) & (df_filtrado["data_dt"] <= pd.to_datetime(dt_fim))]
+                filtros_recebimento = (
+                    tipo_op_bi_sel, loja_sel, prod_sel, dt_inicio, dt_fim,
+                    fornecedor_bi_sel, conferente_bi_sel,
+                )
+                df_filtrado, df_bx_periodo = _consultar_dados_recebimento_bi(filtros_recebimento)
+                df_filtrado["data_dt"] = pd.to_datetime(
+                    df_filtrado["data_recebimento"].str.split(" ").str[0],
+                    format="%d/%m/%Y",
+                    errors="coerce",
+                )
 
                 if df_filtrado.empty:
                     st.info("Nenhum registo encontrado para os filtros selecionados.")
@@ -7373,15 +7687,6 @@ else:
                     valor_medio_rom_bi = float(df_filtrado.groupby("numero_romaneio")["valor_total"].sum().mean()) if num_roms else 0.0
                     rom_pendentes_bi = int(df_filtrado[df_filtrado["status_nota"].fillna("").astype(str).str.contains("pendente", case=False)]["numero_romaneio"].nunique())
 
-                    df_bx_periodo = df_baixas_rel.copy()
-                    if not df_bx_periodo.empty:
-                        df_bx_periodo['data_dt'] = pd.to_datetime(df_bx_periodo['data_baixa'].str.split(' ').str[0], format='%d/%m/%Y', errors='coerce')
-                        if loja_sel != "TODAS AS LOJAS":
-                            df_bx_periodo = df_bx_periodo[df_bx_periodo['loja_baixa'].str.contains(loja_sel, case=False, na=False)]
-                        if prod_sel != "TODOS OS PRODUTOS":
-                            df_bx_periodo = df_bx_periodo[df_bx_periodo['produto_hortifruti'] == prod_sel]
-                        if dt_inicio and dt_fim:
-                            df_bx_periodo = df_bx_periodo[(df_bx_periodo['data_dt'] >= pd.to_datetime(dt_inicio)) & (df_bx_periodo['data_dt'] <= pd.to_datetime(dt_fim))]
                     val_perdas_evitadas = float(df_bx_periodo['valor_total_avaria'].sum()) if not df_bx_periodo.empty else 0.0
 
                     kpi1, kpi2, kpi3, kpi4, kpi5, kpi6, kpi7 = st.columns(7)
@@ -7414,23 +7719,40 @@ else:
 
                     st.markdown("---")
                     st.subheader("📑 Consolidação por Loja, Operação e Fornecedor")
-                    resumo_bi = df_filtrado.groupby(["loja", "tipo_operacao", "fornecedor", "conferente"], dropna=False).agg(Romaneios=("numero_romaneio", "nunique"), Quantidade=("quantidade", "sum"), Valor=("valor_total", "sum")).reset_index().sort_values("Valor", ascending=False)
-                    _mostrar_tabela_paginada(resumo_bi, "bi_resumo_consolidado", "Consolidação")
+                    filtros_consolidacao = filtros_recebimento
+                    _, total_consolidacao = _consultar_consolidacao_recebimento_bi(
+                        filtros_consolidacao, 1, 0, contar=True,
+                    )
+                    limite_consolidacao, offset_consolidacao = _controles_paginacao_bi(
+                        "bi_resumo_consolidado",
+                        total_consolidacao,
+                        filtros_consolidacao,
+                    )
+                    resumo_bi, _ = _consultar_consolidacao_recebimento_bi(
+                        filtros_consolidacao,
+                        limite_consolidacao,
+                        offset_consolidacao,
+                    )
+                    st.dataframe(resumo_bi, use_container_width=True, hide_index=True)
                     st.download_button(
                         label="📥 Descarregar Relatório Consolidado (Excel / CSV)",
-                        data=df_filtrado.to_csv(index=False, sep=';').encode('utf-8-sig'),
+                        data=_bi_csv_cached(df_filtrado),
                         file_name=f"Relatorio_Hortifruti_HortiControl_{datetime.now(ZoneInfo('America/Manaus')).strftime('%Y%m%d')}.csv",
                         mime="text/csv", type="primary", key="btn_download_csv_relatorio"
                     )
 
-        with tab_bi_bonf_avaria:
+        if aba_bi == "📈 BI Bonificações, Transferências & Prevenção de Perdas":
+            inicio_carga_bi = time_module.perf_counter()
+            df_lojas_opcoes, df_produtos_opcoes = _carregar_bi_bonificacoes_cached()
+            duracao_carga_bi = time_module.perf_counter() - inicio_carga_bi
+            st.caption(f"Leitura das opções do BI de bonificações: {duracao_carga_bi:.2f} s.")
             st.subheader("📈 Análise Executiva de Bonificações, Transferências & Prevenção de Perdas")
             st.markdown("Visão consolidada para a alta gerência sobre a **eficiência do processo de conferência, bonificação e aproveitamento de avarias** para a saúde financeira do supermercado.")
             with st.expander("🔍 Filtros Avançados para Apresentação à Liderança", expanded=True):
                 col_bi_f1, col_bi_f2, col_bi_f3, col_bi_f4 = st.columns(4)
-                todas_lojas_bi = sorted(list(set(df_bonf_rel['loja'].dropna().unique()).union(set(df_baixas_rel['loja_baixa'].dropna().unique()))))
+                todas_lojas_bi = df_lojas_opcoes["valor"].dropna().astype(str).tolist()
                 with col_bi_f1: bi_loja_sel = st.selectbox("Filtrar por Loja", ["TODAS AS LOJAS"] + todas_lojas_bi, key="bi_sel_loja")
-                todos_prods_bi = sorted(list(set(df_bonf_rel['produto_hortifruti'].dropna().unique()).union(set(df_baixas_rel['produto_hortifruti'].dropna().unique()))))
+                todos_prods_bi = df_produtos_opcoes["valor"].dropna().astype(str).tolist()
                 with col_bi_f2: bi_prod_sel = st.selectbox("Filtrar por Produto", ["TODOS OS PRODUTOS"] + todos_prods_bi, key="bi_sel_prod")
                 with col_bi_f3: bi_tipo_sel = st.selectbox("Tipo de Operação Bonificada", ["TODOS", "Bonificação", "Transferência de Bonificação"], key="bi_sel_tipo")
                 with col_bi_f4: bi_periodo = st.selectbox("Período de Análise", ["Todo o Histórico", "Últimos 30 dias", "Últimos 90 dias", "Ano Atual"], key="bi_sel_periodo")
@@ -7439,25 +7761,13 @@ else:
                 (bi_loja_sel, bi_prod_sel, bi_tipo_sel, bi_periodo),
             )
 
-            df_b_sub = df_bonf_rel.copy()
-            df_bx_sub = df_baixas_rel.copy()
-
+            df_b_sub, df_bx_sub = _consultar_dados_bonificacoes_bi(
+                (bi_loja_sel, bi_prod_sel, bi_tipo_sel, bi_periodo)
+            )
             if not df_b_sub.empty:
-                df_b_sub['data_dt'] = pd.to_datetime(df_b_sub['data_entrada'].str.split(' ').str[0], format='%d/%m/%Y', errors='coerce')
-                if bi_loja_sel != "TODAS AS LOJAS": df_b_sub = df_b_sub[df_b_sub['loja'] == bi_loja_sel]
-                if bi_prod_sel != "TODOS OS PRODUTOS": df_b_sub = df_b_sub[df_b_sub['produto_hortifruti'] == bi_prod_sel]
-                if bi_tipo_sel != "TODOS": df_b_sub = df_b_sub[df_b_sub.get('tipo_bonificacao', 'Bonificação') == bi_tipo_sel]
-                if bi_periodo == "Últimos 30 dias": df_b_sub = df_b_sub[df_b_sub['data_dt'] >= (datetime.now() - timedelta(days=30))]
-                elif bi_periodo == "Últimos 90 dias": df_b_sub = df_b_sub[df_b_sub['data_dt'] >= (datetime.now() - timedelta(days=90))]
-                elif bi_periodo == "Ano Atual": df_b_sub = df_b_sub[df_b_sub['data_dt'].dt.year == datetime.now().year]
-
+                df_b_sub["data_dt"] = pd.to_datetime(df_b_sub["data_entrada"].str.split(" ").str[0], format="%d/%m/%Y", errors="coerce")
             if not df_bx_sub.empty:
-                df_bx_sub['data_dt'] = pd.to_datetime(df_bx_sub['data_baixa'].str.split(' ').str[0], format='%d/%m/%Y', errors='coerce')
-                if bi_loja_sel != "TODAS AS LOJAS": df_bx_sub = df_bx_sub[df_bx_sub['loja_baixa'] == bi_loja_sel]
-                if bi_prod_sel != "TODOS OS PRODUTOS": df_bx_sub = df_bx_sub[df_bx_sub['produto_hortifruti'] == bi_prod_sel]
-                if bi_periodo == "Últimos 30 dias": df_bx_sub = df_bx_sub[df_bx_sub['data_dt'] >= (datetime.now() - timedelta(days=30))]
-                elif bi_periodo == "Últimos 90 dias": df_bx_sub = df_bx_sub[df_bx_sub['data_dt'] >= (datetime.now() - timedelta(days=90))]
-                elif bi_periodo == "Ano Atual": df_bx_sub = df_bx_sub[df_bx_sub['data_dt'].dt.year == datetime.now().year]
+                df_bx_sub["data_dt"] = pd.to_datetime(df_bx_sub["data_baixa"].str.split(" ").str[0], format="%d/%m/%Y", errors="coerce")
 
             v_tot_bonf = float(df_b_sub[df_b_sub.get('tipo_bonificacao', 'Bonificação') == 'Bonificação']['valor_bonificacao'].sum()) if not df_b_sub.empty else 0.0
             v_tot_transf = float(df_b_sub[df_b_sub.get('tipo_bonificacao', 'Bonificação') == 'Transferência de Bonificação']['valor_bonificacao'].sum()) if not df_b_sub.empty else 0.0
@@ -7509,28 +7819,49 @@ else:
                 "tot_avaria": v_tot_avarias_salvas, "taxa_cobertura": taxa_cobertura,
                 "saldo_restante": v_saldo_remanescente
             }
-            pdf_bi_bytes = gerar_pdf_relatorio_gerencial_bi(metrics_dict, df_b_sub, df_bx_sub)
             col_pdf_bi1, col_pdf_bi2 = st.columns([3, 1])
             with col_pdf_bi1:
-                st.markdown("Gere um relatório em PDF para apresentações de resultados em reuniões com a diretoria.")
+                st.markdown("Gere o PDF executivo apenas quando precisar baixá-lo.")
             with col_pdf_bi2:
-                st.download_button(
-                    label="📥 Baixar PDF Executivo", data=pdf_bi_bytes,
-                    file_name=f"Relatorio_Executivo_Lideranca_HortiControl_{datetime.now(ZoneInfo('America/Manaus')).strftime('%Y%m%d_%H%M')}.pdf",
-                    mime="application/pdf", type="primary", key="btn_download_executivo_bi"
+                if st.button("🧾 Gerar PDF Executivo", key="btn_gerar_executivo_bi"):
+                    inicio_pdf_bi = time_module.perf_counter()
+                    with st.spinner("Gerando relatório executivo..."):
+                        st.session_state["bi_pdf_executivo"] = {
+                            "filtros": json.dumps(
+                                [str(bi_loja_sel), str(bi_prod_sel), str(bi_tipo_sel), str(bi_periodo)],
+                                ensure_ascii=False,
+                            ),
+                            "bytes": gerar_pdf_relatorio_gerencial_bi(metrics_dict, df_b_sub, df_bx_sub),
+                        }
+                    print(f"[PERF] Geração do PDF BI: {(time_module.perf_counter() - inicio_pdf_bi) * 1000:.0f} ms")
+                    st.rerun()
+                estado_pdf_bi = st.session_state.get("bi_pdf_executivo")
+                filtros_pdf_bi = json.dumps(
+                    [str(bi_loja_sel), str(bi_prod_sel), str(bi_tipo_sel), str(bi_periodo)],
+                    ensure_ascii=False,
                 )
+                if estado_pdf_bi and estado_pdf_bi.get("filtros") == filtros_pdf_bi:
+                    st.download_button(
+                        label="📥 Baixar PDF Executivo",
+                        data=estado_pdf_bi["bytes"],
+                        file_name=f"Relatorio_Executivo_Lideranca_HortiControl_{datetime.now(ZoneInfo('America/Manaus')).strftime('%Y%m%d_%H%M')}.pdf",
+                        mime="application/pdf",
+                        type="primary",
+                        key="btn_download_executivo_bi",
+                    )
 
-        with tab_bi_trocas:
+        if aba_bi == "🔄 BI Troca por Troca":
+            inicio_carga_bi = time_module.perf_counter()
+            df_trocas_opcoes = _carregar_bi_trocas_cached()
+            duracao_carga_bi = time_module.perf_counter() - inicio_carga_bi
+            st.caption(f"Leitura das opções do BI de trocas: {duracao_carga_bi:.2f} s.")
             st.subheader("🔄 Análise Gerencial — Troca por Troca de Avarias")
-            if df_trocas_rel.empty:
+            if df_trocas_opcoes.empty:
                 st.info("Ainda não existem registros de Troca por Troca para analisar.")
             else:
-                df_trocas_bi = df_trocas_rel.copy()
-                df_trocas_bi["data_dt"] = pd.to_datetime(df_trocas_bi["data_operacao"], format="%d/%m/%Y", errors="coerce")
-                df_troca_full_bi = df_troca_itens_rel.merge(df_trocas_bi, left_on="troca_id", right_on="id", how="inner") if not df_troca_itens_rel.empty else pd.DataFrame()
-                _troca_lojas = ["TODAS AS LOJAS"] + sorted(df_trocas_bi["setor_loja"].fillna("").astype(str).loc[lambda x: x.str.strip() != ""].unique().tolist())
-                _troca_forns = ["TODOS OS FORNECEDORES"] + sorted(df_trocas_bi["fornecedor"].fillna("").astype(str).loc[lambda x: x.str.strip() != ""].unique().tolist())
-                _troca_status = ["TODOS OS STATUS"] + sorted(df_trocas_bi["status"].fillna("Troca pendente").astype(str).unique().tolist())
+                _troca_lojas = ["TODAS AS LOJAS"] + sorted(df_trocas_opcoes["setor_loja"].fillna("").astype(str).loc[lambda x: x.str.strip() != ""].unique().tolist())
+                _troca_forns = ["TODOS OS FORNECEDORES"] + sorted(df_trocas_opcoes["fornecedor"].fillna("").astype(str).loc[lambda x: x.str.strip() != ""].unique().tolist())
+                _troca_status = ["TODOS OS STATUS"] + sorted(df_trocas_opcoes["status"].fillna("Troca pendente").astype(str).unique().tolist())
                 _tf1, _tf2, _tf3, _tf4 = st.columns(4)
                 with _tf1: _t_loja_sel = st.selectbox("Loja / Setor", _troca_lojas, key="bi_troca_loja")
                 with _tf2: _t_forn_sel = st.selectbox("Fornecedor", _troca_forns, key="bi_troca_forn")
@@ -7540,19 +7871,12 @@ else:
                     "bi_trocas",
                     (_t_loja_sel, _t_forn_sel, _t_status_sel, _t_periodo_sel),
                 )
-                if _t_loja_sel != "TODAS AS LOJAS": df_trocas_bi = df_trocas_bi[df_trocas_bi["setor_loja"] == _t_loja_sel]
-                if _t_forn_sel != "TODOS OS FORNECEDORES": df_trocas_bi = df_trocas_bi[df_trocas_bi["fornecedor"] == _t_forn_sel]
-                if _t_status_sel != "TODOS OS STATUS": df_trocas_bi = df_trocas_bi[df_trocas_bi["status"].fillna("Troca pendente") == _t_status_sel]
-                _hoje_tbi = pd.Timestamp(datetime.now(ZoneInfo("America/Manaus")).date())
-                if _t_periodo_sel == "Últimos 30 dias": df_trocas_bi = df_trocas_bi[df_trocas_bi["data_dt"] >= _hoje_tbi - pd.Timedelta(days=30)]
-                elif _t_periodo_sel == "Últimos 90 dias": df_trocas_bi = df_trocas_bi[df_trocas_bi["data_dt"] >= _hoje_tbi - pd.Timedelta(days=90)]
-                elif _t_periodo_sel == "Ano atual": df_trocas_bi = df_trocas_bi[df_trocas_bi["data_dt"].dt.year == _hoje_tbi.year]
+                df_trocas_bi, _qtd_troca_bi = _consultar_dados_trocas_bi(
+                    (_t_loja_sel, _t_forn_sel, _t_status_sel, _t_periodo_sel)
+                )
                 if df_trocas_bi.empty:
                     st.info("Nenhuma troca encontrada com os filtros selecionados.")
                 else:
-                    _troca_ids_bi = df_trocas_bi["id"].tolist()
-                    _troca_itens_filtrados = df_troca_full_bi[df_troca_full_bi["id"].isin(_troca_ids_bi)].copy() if not df_troca_full_bi.empty else pd.DataFrame()
-                    _qtd_troca_bi = float(_troca_itens_filtrados["quantidade"].sum()) if not _troca_itens_filtrados.empty else 0.0
                     _num_troca_bi = int(df_trocas_bi["id"].nunique())
                     _forn_troca_bi = int(df_trocas_bi["fornecedor"].nunique())
                     _pend_troca_bi = int(df_trocas_bi["status"].fillna("Troca pendente").str.contains("pendente", case=False).sum())
@@ -7582,7 +7906,7 @@ else:
                     st.markdown("#### Relação de controles de Troca por Troca")
                     _troca_tabela_bi = df_trocas_bi[["numero_controle", "data_operacao", "setor_loja", "fornecedor", "conferente", "status"]].rename(columns={"numero_controle":"Controle", "data_operacao":"Data", "setor_loja":"Loja / Setor", "fornecedor":"Fornecedor", "conferente":"Responsável", "status":"Status"})
                     _mostrar_tabela_paginada(_troca_tabela_bi, "bi_trocas_controles", "Controles de troca")
-                    st.download_button("📥 Exportar análise de Troca por Troca (CSV)", data=df_trocas_bi.to_csv(index=False, sep=";").encode("utf-8-sig"), file_name=f"BI_Troca_por_Troca_{datetime.now(ZoneInfo('America/Manaus')).strftime('%Y%m%d')}.csv", mime="text/csv", key="bi_export_trocas")
+                    st.download_button("📥 Exportar análise de Troca por Troca (CSV)", data=_bi_csv_cached(df_trocas_bi), file_name=f"BI_Troca_por_Troca_{datetime.now(ZoneInfo('America/Manaus')).strftime('%Y%m%d')}.csv", mime="text/csv", key="bi_export_trocas")
 
     elif menu == "Gerenciar Cadastros (Produtos)" and is_admin:
         with spinner_supernova("Carregando cadastros..."):
