@@ -7,6 +7,19 @@ def pagination_bounds(page, page_size, total_rows):
     return page, total_pages, (page - 1) * page_size, page_size
 
 
+def build_product_options_query():
+    return """
+        SELECT TRIM(produto) AS produto
+        FROM romaneio_itens
+        WHERE produto IS NOT NULL AND TRIM(produto) <> ''
+        UNION
+        SELECT TRIM(nome) AS produto
+        FROM produtos
+        WHERE nome IS NOT NULL AND TRIM(nome) <> ''
+        ORDER BY produto
+    """
+
+
 def build_receipt_summary_queries(db_type, filters, limit, offset):
     placeholder = "%s" if db_type == "postgres" else "?"
     date_expression = (

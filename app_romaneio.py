@@ -18,7 +18,7 @@ import unicodedata
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 from urllib.parse import quote
-from bi_support import build_receipt_summary_queries, pagination_bounds
+from bi_support import build_product_options_query, build_receipt_summary_queries, pagination_bounds
 
 def _nome_arquivo_seguro(valor, padrao="anexo"):
     texto = unicodedata.normalize("NFKD", str(valor or "")).encode("ascii", "ignore").decode("ascii")
@@ -2733,7 +2733,7 @@ def _carregar_bi_recebimento_cached():
                 "UNION SELECT 'fornecedor', fornecedor FROM romaneios WHERE fornecedor IS NOT NULL "
                 "UNION SELECT 'conferente', conferente FROM romaneios WHERE conferente IS NOT NULL",
             ),
-            _ler_consulta_bi(conn, "opções de produtos", "SELECT DISTINCT produto FROM romaneio_itens ORDER BY produto"),
+            _ler_consulta_bi(conn, "opções de produtos", build_product_options_query()),
         )
         print(f"[PERF] Opções BI recebimento em {(time_module.perf_counter() - inicio) * 1000:.0f} ms")
         return dados
@@ -2766,7 +2766,7 @@ def _consultar_dados_recebimento_bi(filtros):
             where_r.append(f"(LOWER(COALESCE(r.loja, '')) LIKE LOWER({ph}) OR LOWER(COALESCE(r.loja_destino, '')) LIKE LOWER({ph}))")
             params_r.extend((f"%{loja}%", f"%{loja}%"))
         if produto != "TODOS OS PRODUTOS":
-            where_r.append(f"i.produto = {ph}")
+            where_r.append(f"TRIM(i.produto) = {ph}")
             params_r.append(produto)
         if fornecedor != "TODOS OS FORNECEDORES":
             where_r.append(f"COALESCE(r.fornecedor, '') = {ph}")
@@ -7933,6 +7933,7 @@ else:
                                     cursor.execute("INSERT INTO produtos (codigo_barras, codigo_produto, nome, unidade_padrao) VALUES (%s, %s, %s, %s)" if db_type == "postgres" else "INSERT INTO produtos (codigo_barras, codigo_produto, nome, unidade_padrao) VALUES (?, ?, ?, ?)", (cod_bar_input.strip() if cod_bar_input else None, cod_prod_input.strip() if cod_prod_input else None, nome_p.strip().upper(), "KG"))
                                     conn.commit()
                                     carregar_produtos_cached.clear()
+                                    _limpar_cache_bi()
                                     st.session_state["prod_form_suf"] += 1
                                     st.success("Cadastrado com sucesso!")
                                     st.rerun()
@@ -8009,6 +8010,7 @@ else:
                                         )
                                         conn_up_p.commit()
                                         carregar_produtos_cached.clear()
+                                        _limpar_cache_bi()
                                         st.success("Produto atualizado com sucesso!")
                                         st.rerun()
                                     except Exception as e:
@@ -8029,6 +8031,7 @@ else:
                                         )
                                         conn_del_p.commit()
                                         carregar_produtos_cached.clear()
+                                        _limpar_cache_bi()
                                         st.success("Produto excluído com sucesso!")
                                         st.rerun()
                                     except Exception as e:

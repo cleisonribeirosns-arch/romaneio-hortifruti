@@ -2,7 +2,7 @@ import sqlite3
 import unittest
 from datetime import date
 
-from bi_support import build_receipt_summary_queries, pagination_bounds
+from bi_support import build_product_options_query, build_receipt_summary_queries, pagination_bounds
 
 
 class PaginationBoundsTests(unittest.TestCase):
@@ -47,6 +47,25 @@ class ReceiptSummaryQueryTests(unittest.TestCase):
 
     def tearDown(self):
         self.connection.close()
+
+    def test_product_options_include_catalog_and_historical_products(self):
+        self.connection.execute("""
+            CREATE TABLE produtos (nome TEXT)
+        """)
+        self.connection.executemany(
+            "INSERT INTO produtos (nome) VALUES (?)",
+            [("Produto só cadastrado",), (" MACAXEIRA ",)],
+        )
+        self.connection.execute(
+            "INSERT INTO romaneio_itens (romaneio_id, produto, quantidade, valor_total) "
+            "VALUES (1, 'Produto histórico', 1, 1)"
+        )
+
+        products = self.connection.execute(build_product_options_query()).fetchall()
+        self.assertEqual(
+            [row[0] for row in products],
+            ["BANANA", "MACAXEIRA", "Produto histórico", "Produto só cadastrado"],
+        )
 
     def test_filters_aggregates_and_paginates_in_sqlite(self):
         filters = (
