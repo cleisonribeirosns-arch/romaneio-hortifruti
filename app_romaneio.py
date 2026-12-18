@@ -2565,7 +2565,7 @@ def _selecionar_produto_busca(produto, chave_busca, chave_resultados, chave_sele
     if selecionado not in selecionados:
         selecionados.append(selecionado)
     st.session_state[chave_selecionados] = selecionados
-    st.session_state[chave_busca] = rotulo
+    st.session_state[chave_busca] = ""
     st.session_state[chave_resultados] = [tuple(produto[:3])]
 
 
