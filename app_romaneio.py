@@ -2565,11 +2565,21 @@ def _selecionar_produto_busca(produto, chave_busca, chave_resultados, chave_sele
     if selecionado not in selecionados:
         selecionados.append(selecionado)
     st.session_state[chave_busca] = rotulo
-    st.session_state[chave_resultados] = []
+    st.session_state[chave_resultados] = [tuple(produto[:3])]
 
 
 def _buscar_produto_selecao_callback(chave_busca, chave_resultados, chave_selecionados, tipo_selecao):
     consulta = str(st.session_state.get(chave_busca, "") or "").strip()
+    resultados_atuais = st.session_state.get(chave_resultados, [])
+    if len(resultados_atuais) == 1:
+        produto_atual = resultados_atuais[0]
+        rotulo_atual = (
+            f"{produto_atual[0] or 'S/Cód'} | "
+            f"Barras: {produto_atual[1] or 'S/Barras'} | "
+            f"{produto_atual[2]}"
+        )
+        if consulta == rotulo_atual:
+            return
     resultados = buscar_produtos_para_selecao(carregar_produtos_cached(), consulta)
     st.session_state[chave_resultados] = resultados
     if len(resultados) == 1:
@@ -6499,7 +6509,15 @@ else:
                 )
 
             resultados_prod_bonf = st.session_state[chave_resultados_prod_bonf]
-            if resultados_prod_bonf:
+            produto_bonf_ja_selecionado = (
+                len(resultados_prod_bonf) == 1
+                and st.session_state.get(chave_busca_prod_bonf) == (
+                    f"{resultados_prod_bonf[0][0] or 'S/Cód'} | "
+                    f"Barras: {resultados_prod_bonf[0][1] or 'S/Barras'} | "
+                    f"{resultados_prod_bonf[0][2]}"
+                )
+            )
+            if resultados_prod_bonf and not produto_bonf_ja_selecionado:
                 st.caption("Mais de um produto encontrado. Escolha um para preencher a pesquisa:")
                 for indice_resultado_bonf, produto_resultado_bonf in enumerate(resultados_prod_bonf):
                     c_prod_bonf = produto_resultado_bonf[0] or "S/Cód"
@@ -6517,7 +6535,7 @@ else:
                             "bonificacao",
                         ),
                     )
-            elif st.session_state.get(chave_busca_prod_bonf, "").strip():
+            elif not resultados_prod_bonf and st.session_state.get(chave_busca_prod_bonf, "").strip():
                 st.info("Nenhum produto encontrado. A busca numérica procura código interno ou código de barras exatos.")
 
             prod_bonf = st.session_state[chave_prod_bonf]
@@ -7082,7 +7100,15 @@ else:
                 )
 
             resultados_prod_baixa = st.session_state[chave_resultados_prod_baixa]
-            if resultados_prod_baixa:
+            produto_baixa_ja_selecionado = (
+                len(resultados_prod_baixa) == 1
+                and st.session_state.get(chave_busca_prod_baixa) == (
+                    f"{resultados_prod_baixa[0][0] or 'S/Cód'} | "
+                    f"Barras: {resultados_prod_baixa[0][1] or 'S/Barras'} | "
+                    f"{resultados_prod_baixa[0][2]}"
+                )
+            )
+            if resultados_prod_baixa and not produto_baixa_ja_selecionado:
                 st.caption("Mais de um produto encontrado. Escolha um para preencher a pesquisa:")
                 for indice_resultado_baixa, produto_resultado_baixa in enumerate(resultados_prod_baixa):
                     rotulo_resultado_baixa = (
@@ -7102,7 +7128,7 @@ else:
                             "baixa",
                         ),
                     )
-            elif st.session_state.get(chave_busca_prod_baixa, "").strip():
+            elif not resultados_prod_baixa and st.session_state.get(chave_busca_prod_baixa, "").strip():
                 st.info("Nenhum produto encontrado. A busca numérica procura código interno ou código de barras exatos.")
 
             produtos_selecionados_baixa = st.session_state[chave_selecionados_prod_baixa]
