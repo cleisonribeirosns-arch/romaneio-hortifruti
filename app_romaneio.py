@@ -2549,6 +2549,39 @@ def buscar_produtos_para_selecao(produtos, consulta):
                 break
     return encontrados
 
+
+def _selecionar_produto_busca(produto, chave_busca, chave_resultados, chave_selecionados, tipo_selecao):
+    codigo = str(produto[0] or "").strip()
+    barras = str(produto[1] or "").strip()
+    nome = str(produto[2] or "").strip()
+    rotulo = f"{codigo or 'S/Cód'} | Barras: {barras or 'S/Barras'} | {nome}"
+
+    if tipo_selecao == "baixa":
+        selecionado = (codigo or "S/Cód", barras or "S/Barras", nome)
+    else:
+        selecionado = rotulo
+
+    selecionados = st.session_state.setdefault(chave_selecionados, [])
+    if selecionado not in selecionados:
+        selecionados.append(selecionado)
+    st.session_state[chave_busca] = rotulo
+    st.session_state[chave_resultados] = []
+
+
+def _buscar_produto_selecao_callback(chave_busca, chave_resultados, chave_selecionados, tipo_selecao):
+    consulta = str(st.session_state.get(chave_busca, "") or "").strip()
+    resultados = buscar_produtos_para_selecao(carregar_produtos_cached(), consulta)
+    st.session_state[chave_resultados] = resultados
+    if len(resultados) == 1:
+        _selecionar_produto_busca(
+            resultados[0],
+            chave_busca,
+            chave_resultados,
+            chave_selecionados,
+            tipo_selecao,
+        )
+
+
 def buscar_produtos_exatos(produtos, consulta):
     """Busca por código interno, barras equivalentes ou descrição exata."""
     consulta_norm = str(consulta or "").strip().lower()
@@ -6436,7 +6469,6 @@ else:
     elif menu == "Controle de Bonificação":
         with spinner_supernova("Carregando bonificações..."):
             st.title("🎁 Controle de Bonificação Hortifrúti")
-            prods_cad = carregar_produtos_cached()
 
         if "bonf_form_suf" not in st.session_state:
             st.session_state["bonf_form_suf"] = 0
@@ -6450,44 +6482,45 @@ else:
             st.session_state.setdefault(chave_prod_bonf, [])
             st.session_state.setdefault(chave_resultados_prod_bonf, [])
             with st.form(f"form_busca_prod_bonf_{bf_suf}", enter_to_submit=True):
-                busca_prod_bonf = st.text_input(
+                st.text_input(
                     "Pesquisar produto por código, barras ou nome",
                     key=chave_busca_prod_bonf,
                     placeholder="Digite o código ou parte do nome",
                 )
-                pesquisar_prod_bonf = st.form_submit_button("🔎 Pesquisar produto")
-            if pesquisar_prod_bonf:
-                st.session_state[chave_resultados_prod_bonf] = buscar_produtos_para_selecao(
-                    prods_cad,
-                    busca_prod_bonf,
+                st.form_submit_button(
+                    "🔎 Pesquisar produto",
+                    on_click=_buscar_produto_selecao_callback,
+                    args=(
+                        chave_busca_prod_bonf,
+                        chave_resultados_prod_bonf,
+                        chave_prod_bonf,
+                        "bonificacao",
+                    ),
                 )
 
             resultados_prod_bonf = st.session_state[chave_resultados_prod_bonf]
             if resultados_prod_bonf:
-                st.caption("Clique no produto encontrado para adicioná-lo:")
+                st.caption("Mais de um produto encontrado. Escolha um para preencher a pesquisa:")
                 for indice_resultado_bonf, produto_resultado_bonf in enumerate(resultados_prod_bonf):
                     c_prod_bonf = produto_resultado_bonf[0] or "S/Cód"
                     c_bar_bonf = produto_resultado_bonf[1] or "S/Barras"
                     rotulo_prod_bonf = f"{c_prod_bonf} | Barras: {c_bar_bonf} | {produto_resultado_bonf[2]}"
-                    if st.button(rotulo_prod_bonf, key=f"btn_add_prod_bonf_{bf_suf}_{indice_resultado_bonf}"):
-                        if rotulo_prod_bonf not in st.session_state[chave_prod_bonf]:
-                            st.session_state[chave_prod_bonf].append(rotulo_prod_bonf)
-                        st.rerun()
+                    st.button(
+                        rotulo_prod_bonf,
+                        key=f"btn_add_prod_bonf_{bf_suf}_{indice_resultado_bonf}",
+                        on_click=_selecionar_produto_busca,
+                        args=(
+                            produto_resultado_bonf,
+                            chave_busca_prod_bonf,
+                            chave_resultados_prod_bonf,
+                            chave_prod_bonf,
+                            "bonificacao",
+                        ),
+                    )
             elif st.session_state.get(chave_busca_prod_bonf, "").strip():
                 st.info("Nenhum produto encontrado. A busca numérica procura código interno ou código de barras exatos.")
 
             prod_bonf = st.session_state[chave_prod_bonf]
-            if prod_bonf:
-                st.caption("Produtos selecionados:")
-                for indice_prod_bonf, produto_bonf in enumerate(prod_bonf):
-                    col_prod_bonf, col_remover_prod_bonf = st.columns([5, 1])
-                    col_prod_bonf.write(produto_bonf)
-                    if col_remover_prod_bonf.button(
-                        "Remover",
-                        key=f"btn_remover_prod_bonf_{bf_suf}_{indice_prod_bonf}",
-                    ):
-                        st.session_state[chave_prod_bonf].pop(indice_prod_bonf)
-                        st.rerun()
 
             with st.form(f"form_cad_bonificacao_{bf_suf}", clear_on_submit=False, enter_to_submit=False):
                 col_b1, col_b2, col_b3 = st.columns([1.5, 1.5, 1.5])
@@ -7009,8 +7042,6 @@ else:
         </div>
         """, unsafe_allow_html=True)
 
-        prods_cad_v = carregar_produtos_cached()
-
         def _rotulo_produto_baixa(item):
             if item is None:
                 return ""
@@ -7034,55 +7065,47 @@ else:
             st.session_state.setdefault(chave_resultados_prod_baixa, [])
             st.session_state.setdefault(chave_selecionados_prod_baixa, [])
             with st.form(f"form_busca_prod_baixa_{bx_suf}", enter_to_submit=True):
-                busca_prod_baixa = st.text_input(
+                st.text_input(
                     "Pesquisar produto por código, barras ou nome",
                     key=chave_busca_prod_baixa,
                     placeholder="Digite o código ou parte do nome",
                 )
-                pesquisar_prod_baixa = st.form_submit_button("🔎 Pesquisar produto")
-            if pesquisar_prod_baixa:
-                st.session_state[chave_resultados_prod_baixa] = buscar_produtos_para_selecao(
-                    prods_cad_v,
-                    busca_prod_baixa,
+                st.form_submit_button(
+                    "🔎 Pesquisar produto",
+                    on_click=_buscar_produto_selecao_callback,
+                    args=(
+                        chave_busca_prod_baixa,
+                        chave_resultados_prod_baixa,
+                        chave_selecionados_prod_baixa,
+                        "baixa",
+                    ),
                 )
 
             resultados_prod_baixa = st.session_state[chave_resultados_prod_baixa]
             if resultados_prod_baixa:
-                st.caption("Clique no produto encontrado para adicioná-lo:")
+                st.caption("Mais de um produto encontrado. Escolha um para preencher a pesquisa:")
                 for indice_resultado_baixa, produto_resultado_baixa in enumerate(resultados_prod_baixa):
                     rotulo_resultado_baixa = (
                         f"{produto_resultado_baixa[0] or 'S/Cód'} | "
                         f"Barras: {produto_resultado_baixa[1] or 'S/Barras'} | "
                         f"{produto_resultado_baixa[2]}"
                     )
-                    if st.button(
+                    st.button(
                         rotulo_resultado_baixa,
                         key=f"btn_add_prod_baixa_{bx_suf}_{indice_resultado_baixa}",
-                    ):
-                        item_prod_baixa = (
-                            str(produto_resultado_baixa[0] or "").strip() or "S/Cód",
-                            str(produto_resultado_baixa[1] or "").strip() or "S/Barras",
-                            str(produto_resultado_baixa[2] or "").strip(),
-                        )
-                        if item_prod_baixa not in st.session_state[chave_selecionados_prod_baixa]:
-                            st.session_state[chave_selecionados_prod_baixa].append(item_prod_baixa)
-                        st.rerun()
+                        on_click=_selecionar_produto_busca,
+                        args=(
+                            produto_resultado_baixa,
+                            chave_busca_prod_baixa,
+                            chave_resultados_prod_baixa,
+                            chave_selecionados_prod_baixa,
+                            "baixa",
+                        ),
+                    )
             elif st.session_state.get(chave_busca_prod_baixa, "").strip():
                 st.info("Nenhum produto encontrado. A busca numérica procura código interno ou código de barras exatos.")
 
             produtos_selecionados_baixa = st.session_state[chave_selecionados_prod_baixa]
-            if produtos_selecionados_baixa:
-                st.caption("Produtos selecionados para a baixa:")
-                for indice_prod_baixa, produto_selecionado in enumerate(produtos_selecionados_baixa):
-                    col_prod_baixa, col_remover_prod_baixa = st.columns([5, 1])
-                    col_prod_baixa.write(_rotulo_produto_baixa(produto_selecionado))
-                    if col_remover_prod_baixa.button(
-                        "Remover",
-                        key=f"btn_remover_prod_baixa_{bx_suf}_{indice_prod_baixa}",
-                    ):
-                        st.session_state[chave_selecionados_prod_baixa].pop(indice_prod_baixa)
-                        st.rerun()
-
             lista_lojas_reg = ["LOJA 02 NOVA CIDADE", "LOJA 03 TERRA NOVA", "LOJA 04 MANOA", "LOJA 05 ZUMBI", "LOJA 06 OSWALDO FROTA", "LOJA 07 MOSAICO"]
             idx_l_ativa = lista_lojas_reg.index(loja_ativa_sessao) if loja_ativa_sessao in lista_lojas_reg else 0
             lojas_baixa_sel = st.selectbox("LOJAS", options=lista_lojas_reg, index=idx_l_ativa, key=f"bx_loja_{bx_suf}")
