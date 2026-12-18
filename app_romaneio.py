@@ -2561,9 +2561,10 @@ def _selecionar_produto_busca(produto, chave_busca, chave_resultados, chave_sele
     else:
         selecionado = rotulo
 
-    selecionados = st.session_state.setdefault(chave_selecionados, [])
+    selecionados = list(st.session_state.get(chave_selecionados, []))
     if selecionado not in selecionados:
         selecionados.append(selecionado)
+    st.session_state[chave_selecionados] = selecionados
     st.session_state[chave_busca] = rotulo
     st.session_state[chave_resultados] = [tuple(produto[:3])]
 
@@ -6539,6 +6540,20 @@ else:
                 st.info("Nenhum produto encontrado. A busca numérica procura código interno ou código de barras exatos.")
 
             prod_bonf = st.session_state[chave_prod_bonf]
+            if prod_bonf:
+                st.caption("Produtos selecionados:")
+                for indice_prod_bonf, produto_bonf in enumerate(prod_bonf):
+                    col_prod_bonf, col_remover_prod_bonf = st.columns([5, 1])
+                    col_prod_bonf.write(produto_bonf)
+                    if col_remover_prod_bonf.button(
+                        "Remover",
+                        key=f"btn_remover_prod_bonf_{bf_suf}_{indice_prod_bonf}",
+                    ):
+                        st.session_state[chave_prod_bonf] = [
+                            item for indice, item in enumerate(prod_bonf)
+                            if indice != indice_prod_bonf
+                        ]
+                        st.rerun()
 
             with st.form(f"form_cad_bonificacao_{bf_suf}", clear_on_submit=False, enter_to_submit=False):
                 col_b1, col_b2, col_b3 = st.columns([1.5, 1.5, 1.5])
@@ -7132,6 +7147,20 @@ else:
                 st.info("Nenhum produto encontrado. A busca numérica procura código interno ou código de barras exatos.")
 
             produtos_selecionados_baixa = st.session_state[chave_selecionados_prod_baixa]
+            if produtos_selecionados_baixa:
+                st.caption(f"Produtos selecionados para esta baixa: {len(produtos_selecionados_baixa)}")
+                for indice_prod_baixa, produto_selecionado in enumerate(produtos_selecionados_baixa):
+                    col_prod_baixa, col_remover_prod_baixa = st.columns([5, 1])
+                    col_prod_baixa.write(_rotulo_produto_baixa(produto_selecionado))
+                    if col_remover_prod_baixa.button(
+                        "Remover",
+                        key=f"btn_remover_prod_baixa_{bx_suf}_{indice_prod_baixa}",
+                    ):
+                        st.session_state[chave_selecionados_prod_baixa] = [
+                            item for indice, item in enumerate(produtos_selecionados_baixa)
+                            if indice != indice_prod_baixa
+                        ]
+                        st.rerun()
             lista_lojas_reg = ["LOJA 02 NOVA CIDADE", "LOJA 03 TERRA NOVA", "LOJA 04 MANOA", "LOJA 05 ZUMBI", "LOJA 06 OSWALDO FROTA", "LOJA 07 MOSAICO"]
             idx_l_ativa = lista_lojas_reg.index(loja_ativa_sessao) if loja_ativa_sessao in lista_lojas_reg else 0
             lojas_baixa_sel = st.selectbox("LOJAS", options=lista_lojas_reg, index=idx_l_ativa, key=f"bx_loja_{bx_suf}")
@@ -7178,8 +7207,6 @@ else:
                 st.session_state.pop(f"bx_qtd_{bx_suf}_{hash_removido}", None)
                 st.session_state.pop(f"bx_val_{bx_suf}_{hash_removido}", None)
             st.session_state[produtos_prev_key] = produtos_baixa_textos
-            st.caption(f"Produtos selecionados para esta baixa: {len(produtos_selecionados_baixa)}")
-
             with st.form(f"form_registro_baixa_modelo_{bx_suf}", clear_on_submit=False, enter_to_submit=False):
                 ref_bon_transf = st.selectbox(
                     "Ref. Bon. transferência (opcional)",
