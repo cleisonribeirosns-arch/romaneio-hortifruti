@@ -5009,7 +5009,8 @@ else:
                 ("1️⃣ Cadastrar romaneio", "romaneio", _ref_rom_teste,
                  "📋 *NOVO ROMANEIO CADASTRADO*\n"
                  f"Número: {_ref_rom_teste}\nOperação: Compra\nLoja: {_loja_teste_operacional}\n"
-                 f"Fornecedora: FORNECEDOR DE TESTE\nConferente: {user_info['nome']}\nData: {_data_hora_teste}\n"
+                 f"Fornecedora: FORNECEDOR DE TESTE\nConferente: {user_info['nome']}\n"
+                 f"Cadastrado por: {user_info['nome']}\nData: {_data_hora_teste}\n"
                  "Itens: 1\nPrimeiro item: PRODUTO DE TESTE"),
                 ("2️⃣ Atualizar romaneio", "romaneio", _ref_rom_teste,
                  "📋 *ATUALIZAÇÃO DO ROMANEIO RELACIONADO À TRATATIVA*\n"
@@ -5019,7 +5020,7 @@ else:
                  "🎁 *NOVA BONIFICAÇÃO CADASTRADA*\n"
                  f"Nota fiscal: {_nf_entrada_teste}\nTipo: Bonificação\nLoja: {_loja_teste_operacional}\n"
                  "Produto: PRODUTO DE TESTE\nValor: R$ 100,00\nStatus: Disponível\n"
-                 f"Data de entrada: {_data_hora_teste}"),
+                 f"Data de entrada: {_data_hora_teste}\nCadastrado por: {user_info['nome']}"),
                 ("4️⃣ Atualizar bonificação", "bonificacao", _nf_entrada_teste,
                  "✏️ *BONIFICAÇÃO ATUALIZADA*\n"
                  f"Nota fiscal: {_nf_entrada_teste}\nLoja: {_loja_teste_operacional}\nProduto: PRODUTO DE TESTE\n"
@@ -5029,13 +5030,14 @@ else:
                  "🎁 *NOVA TRANSFERÊNCIA DE BONIFICAÇÃO CADASTRADA*\n"
                  f"Nota fiscal de transferência: {_nf_transferencia_teste}\nLoja: {_loja_teste_operacional}\n"
                  "Produto: PRODUTO DE TESTE\nValor: R$ 100,00\nStatus: Disponível\n"
-                 f"Data de entrada: {_data_hora_teste}"),
+                 f"Data de entrada: {_data_hora_teste}\nCadastrado por: {user_info['nome']}"),
                 ("6️⃣ Baixa de avaria (parcial)", "bonificacao", _nf_entrada_teste,
                  "📉 *NOVA BAIXA DE AVARIA REGISTRADA*\n"
                  f"Loja: {_loja_teste_operacional}\nData: {_data_hora_teste}\n"
                  f"Nota de transferência utilizada: {_nf_transferencia_teste}\n"
                  f"Nota de entrada: {_nf_entrada_teste}\nProduto: PRODUTO DE TESTE\nQuantidade: 1,000 kg/cx\n"
-                 "Valor utilizado: R$ 25,00\nSaldo após a baixa: R$ 75,00\nStatus da nota de entrada: Parcialmente Utilizada"),
+                 "Valor utilizado: R$ 25,00\nSaldo após a baixa: R$ 75,00\nStatus da nota de entrada: Parcialmente Utilizada\n"
+                 f"Registrado por: {user_info['nome']}"),
                 ("7️⃣ Atualizar transferência", "bonificacao", _nf_transferencia_teste,
                  "🔄 *ATUALIZAÇÃO DE TRANSFERÊNCIA DE BONIFICAÇÃO*\n"
                  f"Nota de transferência: {_nf_transferencia_teste}\nStatus: Totalmente Utilizada\n"
@@ -5052,7 +5054,7 @@ else:
                  f"Loja: {_loja_teste_operacional}\nData: {_data_hora_teste}\n"
                  f"Nota de transferência utilizada: {_nf_transferencia_teste}\nNota de entrada: {_nf_entrada_teste}\n"
                  "Produto: PRODUTO DE TESTE\nValor utilizado: R$ 70,00\nSaldo após a baixa: R$ 0,00\n"
-                 "Status da nota de entrada: Totalmente Utilizada")
+                 f"Status da nota de entrada: Totalmente Utilizada\nRegistrado por: {user_info['nome']}")
             ]
             for _idx_etapa, (_rotulo_etapa, _tipo_thread_etapa, _ref_thread_etapa, _mensagem_etapa, _chave_etapa) in enumerate(
                 [(rotulo, tipo, ref, msg, f"btn_etapa_teste_operacional_{i}") for i, (rotulo, tipo, ref, msg) in enumerate(_etapas_teste_operacional, start=1)],
@@ -5524,7 +5526,7 @@ else:
                         "application/pdf",
                     )
                     _itmsg="\n".join([f"• {it['descricao']} | cód. {it['codigo'] or 'N/A'} | {it['quantidade']:g} {it['unidade']}" for it in st.session_state["troca_itens_digitais"]])
-                    _msg=("🔄 NOVA TROCA POR AVARIA REGISTRADA\n"+f"Controle: {_dados['numero']}\nData: {_dados['data']}\nLoja: {_dados['setor']}\nFornecedor: {_forn} (cód. {_cod_f or 'N/A'})\nResponsável: {user_info['nome']}\nStatus: Troca pendente\nItens:\n"+_itmsg)
+                    _msg=("🔄 NOVA TROCA POR AVARIA REGISTRADA\n"+f"Controle: {_dados['numero']}\nData: {_dados['data']}\nLoja: {_dados['setor']}\nFornecedor: {_forn} (cód. {_cod_f or 'N/A'})\nResponsável: {user_info['nome']}\nRegistrado por: {user_info['nome']}\nStatus: Troca pendente\nItens:\n"+_itmsg)
                     if _link_foto_troca_drive:
                         _msg += f"\n\n📎 Foto da operação no Drive: {_link_foto_troca_drive}"
                     if _link_pdf_troca_drive:
@@ -6061,6 +6063,7 @@ else:
                             f"Loja: {loja or loja_destino or 'Não informada'}\n"
                             f"Fornecedor: {forn_final}\n"
                             f"Conferente: {user_info['nome']}\n"
+                            f"Cadastrado por: {user_info['nome']}\n"
                             f"Data de recebimento: {data_rec_str}\n"
                             f"Itens: {len(itens_romaneio_chat)}\n"
                             f"Primeiro item: {rotulo_produto_chat(primeiro_item_chat)}"
@@ -6520,7 +6523,8 @@ else:
                                     f"Produtos:\n{produtos_bonf_chat}\n"
                                     f"Valor: R$ {fmt_ptbr(valor_bonf_val, 2)}\n"
                                     f"{emoji_status_nota(status_bonf)} Status: {status_bonf}\n"
-                                    f"Data de entrada: {dt_entrada_str}"
+                                    f"Data de entrada: {dt_entrada_str}\n"
+                                    f"Cadastrado por: {user_info['nome']}"
                                 )
                                 if link_anexo_bonf_chat:
                                     mensagem_bonificacao_chat += f"\n\n📎 Anexo da bonificação no Drive: {link_anexo_bonf_chat}"
@@ -7245,7 +7249,8 @@ else:
                                         f"Nota de entrada de bonificação utilizada: {nf_b_entrada_sel or 'Nenhuma'}\n"
                                         f"Produtos:\n{_linhas_produtos_chat}\n"
                                         f"Valor total utilizado do saldo: R$ {fmt_ptbr(valor_total_baixa, 2)}\n"
-                                        f"{_bloco_saldo_nova_baixa}"
+                                        f"{_bloco_saldo_nova_baixa}\n"
+                                        f"Registrado por: {user_info['nome']}"
                                     )
                                     link_anexo_baixa_chat = None
                                     erro_anexo_baixa_chat = None
