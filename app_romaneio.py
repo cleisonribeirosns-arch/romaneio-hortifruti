@@ -2545,7 +2545,7 @@ def buscar_produtos_para_selecao(produtos, consulta):
             or termo_norm == str(produto[1] or "").strip().casefold()
         ):
             encontrados.append(tuple(produto[:3]))
-            if len(encontrados) == 50:
+            if len(encontrados) == 10:
                 break
     return encontrados
 
@@ -6447,7 +6447,6 @@ else:
             chave_prod_bonf = f"bonf_prod_{bf_suf}"
             chave_busca_prod_bonf = f"bonf_prod_busca_{bf_suf}"
             chave_resultados_prod_bonf = f"bonf_prod_resultados_{bf_suf}"
-            chave_resultado_prod_bonf = f"bonf_prod_resultado_{bf_suf}"
             st.session_state.setdefault(chave_prod_bonf, [])
             st.session_state.setdefault(chave_resultados_prod_bonf, [])
             with st.form(f"form_busca_prod_bonf_{bf_suf}", enter_to_submit=True):
@@ -6462,25 +6461,15 @@ else:
                     prods_cad,
                     busca_prod_bonf,
                 )
-                st.session_state.pop(chave_resultado_prod_bonf, None)
 
             resultados_prod_bonf = st.session_state[chave_resultados_prod_bonf]
             if resultados_prod_bonf:
-                resultado_prod_bonf = st.selectbox(
-                    "Resultado da pesquisa",
-                    options=[None] + resultados_prod_bonf,
-                    format_func=lambda produto: (
-                        ""
-                        if produto is None
-                        else f"{produto[0] or 'S/Cód'} | Barras: {produto[1] or 'S/Barras'} | {produto[2]}"
-                    ),
-                    key=chave_resultado_prod_bonf,
-                )
-                if st.button("➕ Adicionar produto", key=f"btn_add_prod_bonf_{bf_suf}"):
-                    if resultado_prod_bonf:
-                        c_prod_bonf = resultado_prod_bonf[0] or "S/Cód"
-                        c_bar_bonf = resultado_prod_bonf[1] or "S/Barras"
-                        rotulo_prod_bonf = f"{c_prod_bonf} | Barras: {c_bar_bonf} | {resultado_prod_bonf[2]}"
+                st.caption("Clique no produto encontrado para adicioná-lo:")
+                for indice_resultado_bonf, produto_resultado_bonf in enumerate(resultados_prod_bonf):
+                    c_prod_bonf = produto_resultado_bonf[0] or "S/Cód"
+                    c_bar_bonf = produto_resultado_bonf[1] or "S/Barras"
+                    rotulo_prod_bonf = f"{c_prod_bonf} | Barras: {c_bar_bonf} | {produto_resultado_bonf[2]}"
+                    if st.button(rotulo_prod_bonf, key=f"btn_add_prod_bonf_{bf_suf}_{indice_resultado_bonf}"):
                         if rotulo_prod_bonf not in st.session_state[chave_prod_bonf]:
                             st.session_state[chave_prod_bonf].append(rotulo_prod_bonf)
                         st.rerun()
@@ -7041,7 +7030,6 @@ else:
         with st.expander("➕ Registrar Nova Baixa de Avaria", expanded=False):
             chave_busca_prod_baixa = f"bx_prod_busca_{bx_suf}"
             chave_resultados_prod_baixa = f"bx_prod_resultados_{bx_suf}"
-            chave_resultado_prod_baixa = f"bx_prod_resultado_{bx_suf}"
             chave_selecionados_prod_baixa = f"bx_prod_selecionados_{bx_suf}"
             st.session_state.setdefault(chave_resultados_prod_baixa, [])
             st.session_state.setdefault(chave_selecionados_prod_baixa, [])
@@ -7057,26 +7045,24 @@ else:
                     prods_cad_v,
                     busca_prod_baixa,
                 )
-                st.session_state.pop(chave_resultado_prod_baixa, None)
 
             resultados_prod_baixa = st.session_state[chave_resultados_prod_baixa]
             if resultados_prod_baixa:
-                resultado_prod_baixa = st.selectbox(
-                    "Resultado da pesquisa",
-                    options=[None] + resultados_prod_baixa,
-                    format_func=lambda produto: (
-                        ""
-                        if produto is None
-                        else f"{produto[0] or 'S/Cód'} | Barras: {produto[1] or 'S/Barras'} | {produto[2]}"
-                    ),
-                    key=chave_resultado_prod_baixa,
-                )
-                if st.button("➕ Adicionar produto à baixa", key=f"btn_add_prod_baixa_{bx_suf}"):
-                    if resultado_prod_baixa:
+                st.caption("Clique no produto encontrado para adicioná-lo:")
+                for indice_resultado_baixa, produto_resultado_baixa in enumerate(resultados_prod_baixa):
+                    rotulo_resultado_baixa = (
+                        f"{produto_resultado_baixa[0] or 'S/Cód'} | "
+                        f"Barras: {produto_resultado_baixa[1] or 'S/Barras'} | "
+                        f"{produto_resultado_baixa[2]}"
+                    )
+                    if st.button(
+                        rotulo_resultado_baixa,
+                        key=f"btn_add_prod_baixa_{bx_suf}_{indice_resultado_baixa}",
+                    ):
                         item_prod_baixa = (
-                            str(resultado_prod_baixa[0] or "").strip() or "S/Cód",
-                            str(resultado_prod_baixa[1] or "").strip() or "S/Barras",
-                            str(resultado_prod_baixa[2] or "").strip(),
+                            str(produto_resultado_baixa[0] or "").strip() or "S/Cód",
+                            str(produto_resultado_baixa[1] or "").strip() or "S/Barras",
+                            str(produto_resultado_baixa[2] or "").strip(),
                         )
                         if item_prod_baixa not in st.session_state[chave_selecionados_prod_baixa]:
                             st.session_state[chave_selecionados_prod_baixa].append(item_prod_baixa)
